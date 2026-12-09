@@ -84,7 +84,7 @@ export class GError extends Error {
    * is a non-null object containing `'cause'`.
    *
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
-   *   `options.details` is malformed or has invalid Base64 `value`.
+   *   `options.details` is malformed.
    */
   constructor(message: string, options?: GErrorOptions) {
     const hasCause = typeof options === 'object' && options !== null && 'cause' in options

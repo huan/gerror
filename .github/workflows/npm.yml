@@ -287,6 +287,46 @@ jobs:
           release_err="$(mktemp)"
           trap 'rm -f "$release_err"' EXIT
 
+          resolve_tag_commit() {
+            local err_file="$1"
+            local ref_json=""
+            if ! ref_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag_name}" 2>"$err_file")"; then
+              if grep -q "HTTP 404" "$err_file"; then
+                return 2
+              fi
+              echo "::error::Failed to query git tag $tag_name (not a 404):" >&2
+              cat "$err_file" >&2
+              return 1
+            fi
+            local obj_type="" obj_sha=""
+            read -r obj_type obj_sha < <(printf '%s' "$ref_json" | node --input-type=module -e '
+              import { readFileSync } from "node:fs"
+              const { object } = JSON.parse(readFileSync(0, "utf8"))
+              console.log(object.type, object.sha)
+            ')
+            if [[ $obj_type == "tag" ]]; then
+              gh api "repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}" --jq '.object.sha'
+            else
+              printf '%s\n' "$obj_sha"
+            fi
+          }
+
+          # Verify any pre-existing tag matches npm gitHead BEFORE creating a release
+          pre_tag_sha=""
+          if pre_tag_sha="$(resolve_tag_commit "$release_err")"; then
+            if [[ $pre_tag_sha != "$target" ]]; then
+              echo "::error::Existing tag $tag_name resolves to $pre_tag_sha, expected npm gitHead $target; refusing to create release"
+              exit 1
+            fi
+            echo "Existing tag $tag_name already matches npm gitHead $target."
+          else
+            rc=$?
+            if [[ $rc -ne 2 ]]; then
+              exit 1
+            fi
+            echo "Tag $tag_name does not exist yet (404); will be created at $target."
+          fi
+
           if ! release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag_name}" 2>"$release_err")"; then
             if grep -q "HTTP 404" "$release_err"; then
               echo "Release $tag_name does not exist yet; creating against $target..."
@@ -318,18 +358,7 @@ jobs:
             exit 1
           fi
 
-          ref_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag_name}")"
-          read -r obj_type obj_sha < <(printf '%s' "$ref_json" | node --input-type=module -e '
-            import { readFileSync } from "node:fs"
-            const { object } = JSON.parse(readFileSync(0, "utf8"))
-            console.log(object.type, object.sha)
-          ')
-
-          resolved_sha="$obj_sha"
-          if [[ $obj_type == "tag" ]]; then
-            resolved_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}" --jq '.object.sha')"
-          fi
-
+          resolved_sha="$(resolve_tag_commit "$release_err")"
           if [[ $resolved_sha != "$target" ]]; then
             echo "::error::Tag $tag_name resolves to $resolved_sha, expected npm gitHead $target"
             exit 1

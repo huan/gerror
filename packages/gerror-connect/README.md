@@ -1,0 +1,42 @@
+# gerror-connect
+
+Bidirectional `GError` <-> `ConnectError` adapter for [ConnectRPC v2](https://connectrpc.com/).
+
+## Installation
+
+```bash
+npm install gerror@next gerror-protobuf@next gerror-connect@next @connectrpc/connect @bufbuild/protobuf
+```
+
+## Quick Start
+
+```ts
+import { Code, GError } from 'gerror'
+import { fromConnectError, toConnectError } from 'gerror-connect'
+
+const err = new GError('Contact not found', {
+  code: Code.NotFound,
+  cause: { contactId: 'c1' },
+})
+
+const connectErr = toConnectError(err)
+const restored = fromConnectError(connectErr)
+
+console.log(restored.code === Code.NotFound) // true
+console.log(restored.message) // 'Contact not found'
+```
+
+## Security & Semantics
+
+- Preserves `ConnectError.rawMessage` (never the `[code]`-prefixed `message`).
+- Maps canonical `Code` (1–16), typed Protobuf details via `gerror-protobuf`, and native `cause`.
+- Never copies `ConnectError.metadata` (`Headers` such as `authorization` or `cookie`) into `GError.details`.
+- Note: ConnectRPC v2 `OutgoingDetail` requires a Protobuf schema; unknown `Any` detail bytes without a registered schema are omitted by `toConnectError()`. Use `gerror-protobuf` `toStatus()` for opaque unknown-detail forwarding.
+
+## Documentation
+
+See the [root repository](https://github.com/huan/gerror#readme) for full architecture, security policy, and examples.
+
+## License
+
+Apache-2.0

@@ -29,6 +29,13 @@ EOF
 
 cd "$TMP_DIR/consumer"
 npm install --no-audit --no-fund
+for pkg in gerror gerror-protobuf gerror-connect; do
+  count="$(find node_modules -name package.json -path "*/$pkg/package.json" | wc -l)"
+  if [[ "$count" -ne 1 ]]; then
+    echo "Expected exactly 1 installed copy of $pkg, found $count" >&2
+    exit 1
+  fi
+done
 
 node --input-type=module <<'EOF'
 import assert from 'node:assert/strict'
@@ -39,9 +46,12 @@ import { fromStatus, toStatus } from 'gerror-protobuf'
 import { fromConnectError, toConnectError } from 'gerror-connect'
 
 assert.deepEqual(Object.keys(gerrorMod).sort(), ['Code', 'GError'])
-assert.equal(existsSync('node_modules/gerror/dist/mod.d.ts'), true)
-assert.equal(existsSync('node_modules/gerror-protobuf/dist/mod.d.ts'), true)
-assert.equal(existsSync('node_modules/gerror-connect/dist/mod.d.ts'), true)
+for (const pkg of ['gerror', 'gerror-protobuf', 'gerror-connect']) {
+  assert.equal(existsSync(`node_modules/${pkg}/dist/mod.d.ts`), true, `${pkg} missing dist/mod.d.ts`)
+  assert.equal(existsSync(`node_modules/${pkg}/README.md`), true, `${pkg} missing README.md`)
+  assert.equal(existsSync(`node_modules/${pkg}/LICENSE`), true, `${pkg} missing LICENSE`)
+  assert.equal(existsSync(`node_modules/${pkg}/NOTICE`), true, `${pkg} missing NOTICE`)
+}
 
 const err = new GError('packed test', { code: Code.NotFound, cause: { id: 42 } })
 const parsed = GError.parse(GError.stringify(err))

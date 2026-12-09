@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [2.1.0-alpha.0] - 2026-11-27
+
+### Added
+- Clean-slate GError v2 monorepo with three packages: `gerror`, `gerror-protobuf`, and `gerror-connect`.
+- Canonical `Code` (`1..16`, `PascalCase`, `OK = 0` excluded) and `GError extends Error` with unforgeable `#isGError` branding.
+- Versioned plain JSON snapshot `GErrorData` (`version: 1`) with `toData()`, `toJSON()`, `fromData()`, `fromJSON()`, `parse()`, and `stringify()`.
+- Bounded traversal, `WeakSet` cycle detection, `detailPolicy` hook, and explicit `diagnostics` disclosure (`omit` by default).
+- `gerror-protobuf`: bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` mapping with `gerror.v1.ErrorContext` and Go interoperability fixtures.
+- `gerror-connect`: bidirectional `GError` <-> `ConnectError` mapping for ConnectRPC v2 with transport metadata isolation.
+
+### Breaking Changes (from 1.0.x)
+- Replaced `new GError(payload)` with `new GError(message, options?)`.
+- Removed `Code.OK` (`0`) and switched `Code` keys to `PascalCase`.
+- Removed v1 Wechaty/Puppet coupling and utilities (`timeoutPromise`, `TimeoutPromiseGError`, `wrapAsyncError`, `isEcmaError`, `isGrpcStatus`, `VERSION`).
+- Switched to native ESM-only and Node.js `>=26` / Deno / WinterTC baseline.

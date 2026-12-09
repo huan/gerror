@@ -11,7 +11,7 @@
   },
   "types": "./dist/mod.d.ts",
   "engines": {
-    "node": ">=26",
+    "node": ">=22",
     "npm": ">=10"
   },
   "scripts": {
@@ -28,18 +28,38 @@
     "coverage:deno": "rm -rf coverage/deno && env -i PATH=\"$PATH\" HOME=\"$HOME\" CI=\"${CI:-}\" deno test --no-check --allow-read=.,../../node_modules --coverage=coverage/deno/raw src/ && deno coverage coverage/deno/raw --lcov --output=coverage/deno/lcov.info"
   },
   "dependencies": {
-    "@bufbuild/protobuf": "^2.17.0",
-    "@connectrpc/connect": "^2.3.0",
-    "gerror": "2.1.0-alpha.0",
-    "gerror-protobuf": "2.1.0-alpha.0"
+    "@connectrpc/connect": "^2.3.0"
   },
+  "peerDependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "gerror": "^2.1.0-alpha.0",
+    "gerror-protobuf": "^2.1.0-alpha.0"
+  },
+  "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/huan/gerror.git"
+    "url": "git+https://github.com/huan/gerror.git",
+    "directory": "packages/gerror-connect"
   },
+  "keywords": [
+    "error",
+    "connectrpc",
+    "grpc",
+    "protobuf",
+    "gerror",
+    "serialization"
+  ],
+  "author": "Huan Li <huan@chatie.io>",
   "license": "Apache-2.0",
+  "bugs": {
+    "url": "https://github.com/huan/gerror/issues"
+  },
+  "homepage": "https://github.com/huan/gerror#readme",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"

@@ -1,6 +1,6 @@
 # Migrating from GError v1 to v2
 
-GError v2 is a clean-slate redesign. Key breaking changes from v1 (`1.0.x`) to v2 (`2.0.x`):
+GError v2 is a clean-slate redesign. Key breaking changes from v1 (`1.0.x`) to v2 (`2.0.x` / `2.1.x`):
 
 ## 1. Constructor & Codes
 
@@ -23,8 +23,19 @@ throw new GError('Missing', { code: Code.NotFound })
   - `GError.fromData(data)` / `GError.fromJSON(data)` accept validated `GErrorData` objects; use `GError.parse(jsonString)` for JSON strings.
   - `details` is `readonly ErrorDetail[]` (`{ typeUrl, value }` in RFC 4648 Base64) instead of `string | undefined`.
 
-## 3. Removed v1 Utilities & Coupling
+## 3. Symbol-by-Symbol Migration
 
-- `PuppetEventErrorPayload` (`{ data: string }`) unwrapping is removed from `gerror` core.
-- `timeoutPromise`, `TimeoutPromiseGError`, `wrapAsyncError`, `isEcmaError`, `isGrpcStatus`, and `VERSION` are removed from `gerror` exports. Core exports only `GError`, `Code`, and public TypeScript types.
-- `toGrpcStatus()` / `toEcmaError()` are replaced by `gerror-protobuf` (`toStatus` / `fromStatus` / `dataToStatus` / `statusToData`) and `gerror-connect` (`toConnectError` / `fromConnectError`).
+| v1 Export / Method | v2 Replacement |
+|---|---|
+| `new GError({ code, message, details })` | `new GError(message, { code, details, cause })` |
+| `GError.from(err)` | `GError.from(err)` (returns `GError` unchanged or wraps as `Code.Unknown`) |
+| `GError.fromJSON(strOrObj)` | `GError.parse(str)` for JSON strings, `GError.fromData(obj)` for objects |
+| `err.toJSON()` | `err.toData(options?)` / `err.toJSON()` (returns `GErrorData`) |
+| `err.toGrpcStatus()` / `toEcmaError()` | `toStatus()` / `fromStatus()` in `gerror-protobuf`; `toConnectError()` / `fromConnectError()` in `gerror-connect` |
+| `isGError(v)` | `GError.isGError(v)` |
+| `isEcmaError`, `isGrpcStatus`, `PuppetEventErrorPayload` | Removed from core |
+| `timeoutPromise`, `TimeoutPromiseGError`, `wrapAsyncError`, `VERSION` | Removed from core |
+
+## 4. Runtime & Module System
+
+- **v2 baseline:** Native ESM (`"type": "module"`), Node.js `>=26`, Deno `2.x`, and WinterTC browsers. CommonJS `require()` is no longer shipped.

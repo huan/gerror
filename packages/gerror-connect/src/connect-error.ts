@@ -136,7 +136,17 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
     status.code as ConnectCode,
     undefined,
     [],
-    isRawNonGError ? error : isConnect ? error.cause : 'cause' in gerror ? gerror.cause : undefined,
+    isRawNonGError
+      ? error
+      : isConnect
+        ? error.cause !== undefined
+          ? error.cause
+          : 'cause' in gerror
+            ? gerror.cause
+            : undefined
+        : 'cause' in gerror
+          ? gerror.cause
+          : undefined,
   )
   for (const detail of orderedDetails) {
     connectError.details.push(detail)

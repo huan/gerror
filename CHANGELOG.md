@@ -4,15 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-09
+
 ### Added
 - **`gerror/limits` subpath export:** Semver-covered subpath exporting the 12 core resource budget defaults (`DEFAULT_MAX_*`) and hard caps (`HARD_CAP_*`), shared by `gerror-protobuf`.
+- **Overflow degrade policy (`#19`, Decision 10, `#39`):** Added `SerializationOptions.overflow?: 'throw' | 'degrade'` (defaulting to `'degrade'` across `toJSON()`, `toStatus()`, and `toConnectError()`, with `{ overflow: 'throw' }` opt-in).
 - **Connect receive fallback (`#26`):** Added `fromConnectError(error, { onInvalid: 'fallback' })` (keeping strict `'throw'` as the default) for bounded client-side recovery on malformed wire metadata.
 - **Connect relay fallback (`#28`, Decision 14):** `toConnectError(error, options)` forwards `onInvalid: 'fallback'` when relaying an existing `ConnectError` under default `overflow: 'degrade'` (preserving upstream code/message with empty details).
 
 ### Changed
-- **Minimalist core & adapter API:** Optional `message` in `new GError(message?, options?)`; renamed `GErrorData` → `GErrorJSON`, `dataToStatus()` → `jsonToStatus()`, `statusToData()` → `statusToJSON()`; unified `toJSON(options?)` + `GError.fromJSON(jsonOrString)` and removed `toData()`, `fromData()`, `parse()`, and `stringify()`.
-- **Default wire `cause` redaction (`#24` Row 16):** `toStatus()` and `toConnectError()` now default `cause` to `'redact'` (emitting `{ kind: 'omitted', reason: 'redacted' }` during serialization without charging redacted causes to wire budgets or reading cause getters), while `toJSON()` keeps `cause: 'include'` and `jsonToStatus()` remains a low-level no-policy converter.
-- **`toStatus()` & `toConnectError()` non-`GError` privacy default & wire-only relay (`#24` Row 11):** Non-`GError` (and non-`ConnectError` for `toConnectError()`) inputs now map to `Code.Internal` / `'internal error'` (origin-free, no stack/cause leak even under `{ diagnostics: 'include' }`); `toConnectError()` keeps the original value locally on `connectError.cause` and relays existing `ConnectError` wire state only (never sending process-local `ConnectError.cause` over the wire).
+- **Minimalist core & adapter API (`#39`):** Optional `message` in `new GError(message?, options?)`; renamed `GErrorData` → `GErrorJSON`; unified `toJSON(options?)` + `GError.fromJSON(jsonOrString)` and removed `toData()`, `fromData()`, `parse()`, `stringify()`, `jsonToStatus()`, and `statusToJSON()` from public exports.
+- **Node.js `>=24` baseline & `es2024` target (`#21`, `#24` Row 15):** Lowered package `engines.node` to `>=24` and pinned `tsconfig.base.json` `"target"` to `"es2024"`.
+- **Default wire `cause` redaction (`#24` Row 16):** `toStatus()` and `toConnectError()` now default `cause` to `'redact'` (emitting `{ kind: 'omitted', reason: 'redacted' }` during serialization without charging redacted causes to wire budgets or reading cause getters), while `toJSON()` keeps `cause: 'include'`.
+- **`toStatus()` & `toConnectError()` non-`GError` privacy default & wire-only relay (`#24` Row 11, `#38`):** Non-`GError` (and non-`ConnectError` for `toConnectError()`) inputs now map to `Code.Internal` / `'internal error'` (origin-free, no stack/cause leak even under `{ diagnostics: 'include' }`); `toConnectError()` keeps the original value locally on `connectError.cause` and relays existing `ConnectError` wire state only (never sending process-local `ConnectError.cause` over the wire).
 - **Strict `toConnectError()` options validation (`#28`):** Passing `null` or non-object `options` to `toConnectError()` now throws `TypeError`, matching `fromConnectError()` and core serialization options.
 - **Eager Base64 validation (`#24` Row 2):** `new GError(..., { details })` now validates `detail.value` as strict padded RFC 4648 Base64 at construction time.
 - **Read-only `code`, `details`, and frozen `Code` (`#24` Rows 3 & 17):** `err.code` and `err.details` are defined as `{ writable: false, configurable: true }` own properties (class-field overrides on subclasses are allowed but writable; prefer `super(msg, { code, details })`; invalid subclass `code` overrides throw `TypeError` on serialization even under `overflow: 'degrade'`), and `Code` is frozen via `Object.freeze(Code)`.

@@ -8,7 +8,16 @@ Bidirectional `GError` <-> `ConnectError` adapter for [ConnectRPC v2](https://co
 npm install gerror@next gerror-protobuf@next gerror-connect@next @connectrpc/connect @bufbuild/protobuf
 ```
 
+## Public API Overview
+
+| API | Role | Notes |
+|---|---|---|
+| `toConnectError(error, options?)` | `GError` / unknown / `ConnectError` -> `ConnectError` | Defaults `cause: 'redact'`, `overflow: 'degrade'`; non-`GError` maps to `Code.Internal` / `'internal error'` |
+| `fromConnectError(error, options?)` | `ConnectError` -> `GError` | Defaults to `onInvalid: 'throw'`; pass `{ onInvalid: 'fallback' }` for bounded recovery |
+
 ## Quick Start
+
+### 1. Basic Server / Client Round-Trip
 
 ```ts
 import { Code, GError } from 'gerror'
@@ -19,6 +28,7 @@ const err = new GError('Contact not found', {
   cause: new Error('Database returned 0 rows'),
 })
 
+// Defaults to cause: 'redact' on the wire, while preserving err locally on connectErr.cause
 const connectErr = toConnectError(err)
 const restored = fromConnectError(connectErr)
 
@@ -26,13 +36,34 @@ console.log(restored.code === Code.NotFound) // true
 console.log(restored.message) // 'Contact not found'
 ```
 
+### 2. Typed Details & Client Recovery (`onInvalid: 'fallback'`)
+
+```ts
+import { Code, GError } from 'gerror'
+import { ErrorInfoSchema, errorInfo, packDetail } from 'gerror-protobuf'
+import { fromConnectError, toConnectError } from 'gerror-connect'
+
+const err = new GError('Token expired', {
+  code: Code.Unauthenticated,
+  details: [
+    packDetail(ErrorInfoSchema, {
+      domain: 'auth.example.com',
+      reason: 'TOKEN_EXPIRED',
+      metadata: { userId: 'u_123' },
+    }),
+  ],
+})
+
+const restored = fromConnectError(toConnectError(err), { onInvalid: 'fallback' })
+console.log(errorInfo(restored)?.reason) // 'TOKEN_EXPIRED'
+```
+
 ## Security & Semantics
 
 - Preserves `ConnectError.rawMessage` (never the `[code]`-prefixed `message`).
-- Maps canonical `Code` (1–16), typed Protobuf details via `gerror-protobuf`, and native `cause`.
+- Maps canonical `Code` (1–16), typed Protobuf details via `gerror-protobuf`, and local `cause` without leaking `ConnectError.cause` when relaying an existing `ConnectError` across hops.
 - Never copies `ConnectError.metadata` (`Headers` such as `authorization` or `cookie`) into `GError.details`.
-- Forwards unregistered `Any` details as raw `IncomingDetail` entries (`type` + `value` bytes). Note: ConnectRPC detail entries carry Protobuf type names without custom URL prefixes, so custom `typeUrl` prefixes normalize to `type.googleapis.com/<typeName>` across a Connect hop (use `gerror-protobuf` `toStatus()` if custom `typeUrl` prefixes must be preserved verbatim).
-- `fromConnectError()` defaults to strict validation (`onInvalid: 'throw'`); opt into `{ onInvalid: 'fallback' }` for bounded client-side recovery. `toConnectError()` relays existing `ConnectError`s with `onInvalid: 'fallback'` under default `overflow: 'degrade'` (auditing gateways requiring strict intake with degraded outbound sizing should compose `toConnectError(fromConnectError(upstream))`).
+- Forwards unregistered `Any` details as raw `IncomingDetail` entries (`type` + `value` bytes). ConnectRPC normalizes custom `typeUrl` prefixes to `type.googleapis.com/<typeName>`; use `gerror-protobuf` `toStatus()` if custom `typeUrl` prefixes must be preserved verbatim.
 
 ## Documentation
 

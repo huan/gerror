@@ -3,7 +3,7 @@
 ## 1. Default Disclosure Policy
 
 - `toJSON()` and `toJSON()` default to `{ diagnostics: 'omit', cause: 'include' }`.
-- `toStatus()` and `toConnectError()` default to `{ diagnostics: 'omit', cause: 'redact' }`, emitting `{ kind: 'omitted', reason: 'redacted' }` on the wire unless `{ cause: 'include' }` is explicitly passed (`jsonToStatus()` is a low-level no-policy converter).
+- `toStatus()` and `toConnectError()` default to `{ diagnostics: 'omit', cause: 'redact' }`, emitting `{ kind: 'omitted', reason: 'redacted' }` on the wire unless `{ cause: 'include' }` is explicitly passed.
 - `ErrorDiagnostics` (`name`, `stack`, `originalCode`) are omitted recursively across `cause` and `errors` unless `{ diagnostics: 'include' }` is explicitly passed.
 - **Important:** Default diagnostic/cause redaction does not sanitize `message`, `errors[].message` (which follows the same caller-owned rule as `message`), or opaque `details` (nor `value` causes when opted in). Applications must still sanitize or apply `detailPolicy` before crossing trust boundaries.
 - **Non-`GError` inputs at RPC boundaries:** Both `toStatus()` and `toConnectError()` fail closed for non-`GError` (non-`ConnectError`) inputs—mapping them to `Code.Internal` / `'internal error'` (origin-free, zero wire details; `toConnectError()` also attaches the original value locally as `connectError.cause`).
@@ -39,6 +39,6 @@ const safeData = err.toJSON({
 
 - **Cycles:** Active-path `WeakSet` tracking distinguishes cycles (`{ kind: 'omitted', reason: 'cycle' }`) from shared non-cyclic references.
 - **Mutation isolation:** `GError` copies and freezes `options.details`; `toJSON()` returns detached snapshots; `detailPolicy` receives a detached copy; `fromJSON()` clones `value` causes.
-- **Untrusted input:** `fromJSON()` / `statusToJSON()` enforce strict own-key checks on `ErrorDetail`, `ErrorDiagnostics`, and `ErrorCause` (ignoring unknown root keys on `version: 1` `GErrorJSON` for forward compatibility), and reject `version !== 1`, `code === 0`, nonfinite numbers, sparse arrays, invalid RFC 4648 standard Base64, duplicate `ErrorContext`, and `__proto__` / `constructor` / `prototype` keys.
+- **Untrusted input:** `fromJSON()` and `fromStatus()` enforce strict own-key checks on `ErrorDetail`, `ErrorDiagnostics`, and `ErrorCause` (ignoring unknown root keys on `version: 1` `GErrorJSON` for forward compatibility), and reject `version !== 1`, `code === 0`, nonfinite numbers, sparse arrays, invalid RFC 4648 standard Base64, duplicate `ErrorContext`, and `__proto__` / `constructor` / `prototype` keys.
 - **Remote stacks & constructors:** `fromJSON()` never instantiates remote named constructors and never overwrites locally generated `stack` with `diagnostics.stack`. *Diagnostics on a rehydrated `GError` describe the origin, never the hop*: when incoming `GErrorJSON` omits `diagnostics`, re-serializing it with `{ diagnostics: 'include' }` preserves that absence instead of leaking the receiver's local stack.
 - **Transport metadata:** `fromConnectError()` never copies `ConnectError.metadata` (`Headers` such as `authorization` or `cookie`) into `GError.details`.

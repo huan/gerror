@@ -54,12 +54,23 @@ done
 
 node --input-type=module <<'EOF'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import * as gerrorMod from 'gerror'
 import { Code, GError } from 'gerror'
 import * as limitsMod from 'gerror/limits'
 import { fromStatus, toStatus } from 'gerror-protobuf'
 import { fromConnectError, toConnectError } from 'gerror-connect'
+
+const manifests = Object.fromEntries(
+  ['gerror', 'gerror-protobuf', 'gerror-connect'].map((pkg) => [
+    pkg,
+    JSON.parse(readFileSync(`node_modules/${pkg}/package.json`, 'utf8')),
+  ]),
+)
+const expectedRange = `^${manifests.gerror.version}`
+assert.equal(manifests['gerror-protobuf'].peerDependencies.gerror, expectedRange)
+assert.equal(manifests['gerror-connect'].peerDependencies.gerror, expectedRange)
+assert.equal(manifests['gerror-connect'].peerDependencies['gerror-protobuf'], expectedRange)
 
 assert.deepEqual(Object.keys(gerrorMod).sort(), ['Code', 'GError'])
 assert.deepEqual(Object.keys(limitsMod).sort(), [

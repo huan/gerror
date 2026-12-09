@@ -1069,6 +1069,121 @@ describe('gerror-protobuf', () => {
     assert.equal((nestedDenied.cause as GError).info, undefined)
     assert.equal((nestedDenied.errors?.[0] as GError | undefined)?.info, undefined)
 
+    // Core ErrorInfo encoder matches toBinary(ErrorInfoSchema) byte-for-byte on canonical fixture
+    let capturedDetailValue: string | undefined
+    const canonicalInfoErr = new GError('canonical-bytes', {
+      code: Code.FailedPrecondition,
+      info: {
+        domain: 'wechaty.dev',
+        reason: 'PUPPET_NOT_READY',
+        metadata: { a: '1', b: '2' },
+      },
+    })
+    canonicalInfoErr.toJSON({
+      detailPolicy: (d) => {
+        capturedDetailValue = d.value
+        return d
+      },
+    })
+    const expectedBase64 = Buffer.from(
+      toBinary(
+        ErrorInfoSchema,
+        create(ErrorInfoSchema, {
+          reason: 'PUPPET_NOT_READY',
+          domain: 'wechaty.dev',
+          metadata: { a: '1', b: '2' },
+        }),
+      ),
+    ).toString('base64')
+    assert.equal(capturedDetailValue, expectedBase64)
+
+    // Non-canonical typeUrl prefix (and canonical + custom prefix) stay opaque in details[]
+    const customPrefixAny = create(AnySchema, {
+      typeUrl: 'example.com/google.rpc.ErrorInfo',
+      value: toBinary(
+        ErrorInfoSchema,
+        create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'CUSTOM_PREFIX' }),
+      ),
+    })
+    const decodedCustomPrefix = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'custom-prefix',
+        details: [customPrefixAny],
+      }),
+    )
+    assert.equal(decodedCustomPrefix.info, undefined)
+    assert.equal(decodedCustomPrefix.details[0]?.typeUrl, 'example.com/google.rpc.ErrorInfo')
+
+    const customPlusCanonical = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'ambiguous-prefix',
+        details: [
+          customPrefixAny,
+          anyPack(
+            ErrorInfoSchema,
+            create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'CANONICAL' }),
+          ),
+        ],
+      }),
+    )
+    assert.equal(customPlusCanonical.info, undefined)
+    assert.equal(customPlusCanonical.details.length, 2)
+
+    const customSnap: GErrorJSON = {
+      version: 1,
+      code: Code.FailedPrecondition,
+      message: 'custom-snap',
+      details: decodedCustomPrefix.details,
+    }
+    assert.equal(upgradeJSON(customSnap).info, undefined)
+    assert.deepEqual(upgradeJSON(customSnap).details, decodedCustomPrefix.details)
+
+    // upgradeJSON() returns malformed nodes unchanged so fromJSON(upgradeJSON(bad)) throws same TypeError
+    const malformedInputs: readonly unknown[] = [
+      null,
+      'not-an-object',
+      { version: 1, code: 2, message: 'x', details: 'not-array' },
+      { version: 1, code: 2, message: 'x', details: [], errors: 'not-array' },
+      { version: 1, code: 2, message: 'x', details: [], cause: { kind: 'error', error: 123 } },
+    ]
+    for (const bad of malformedInputs) {
+      let directErr: unknown
+      try {
+        GError.fromJSON(bad)
+      } catch (e) {
+        directErr = e
+      }
+      assert.ok(directErr instanceof Error)
+      assert.throws(
+        () => GError.fromJSON(upgradeJSON(bad as GErrorJSON)),
+        (err: unknown) => {
+          assert.equal((err as Error).constructor, (directErr as Error).constructor)
+          assert.equal((err as Error).message, (directErr as Error).message)
+          return true
+        },
+      )
+    }
+
+    // Legacy Status -> fromStatus -> toJSON({ detailPolicy: deny }) redacts at every depth including degrade
+    const legacyTreeStatus = toStatus(
+      new GError('root', {
+        code: Code.Internal,
+        info: { domain: 'wechaty.dev', reason: 'ROOT_ID' },
+        cause: new GError('child', { info: { domain: 'wechaty.dev', reason: 'CHILD_ID' } }),
+        errors: [new GError('agg', { info: { domain: 'wechaty.dev', reason: 'AGG_ID' } })],
+      }),
+      { cause: 'include' },
+    )
+    const redactedTreeJson = fromStatus(legacyTreeStatus).toJSON({ detailPolicy: () => undefined })
+    assert.equal(redactedTreeJson.info, undefined)
+    assert.equal(
+      redactedTreeJson.cause?.kind === 'error' ? redactedTreeJson.cause.error.info : 'wrong',
+      undefined,
+    )
+    assert.equal(redactedTreeJson.errors?.[0]?.info, undefined)
+
     // 32 ordinary details + info with identity detailPolicy keeps all 33 wire entries under throw & degrade
     const thirtyTwoOrdinary = Array.from({ length: 32 }, (_, i) => ({
       typeUrl: `type.googleapis.com/acme.v1.D${i}`,

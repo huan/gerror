@@ -36,6 +36,7 @@ import { HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
+export const ERROR_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.ErrorInfo'
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
 
 export function isErrorInfoTypeUrl(typeUrl: string): boolean {
@@ -217,11 +218,22 @@ export function tryLiftErrorInfoBytes(bytes: Uint8Array): CoreErrorInfo | undefi
   }
 }
 
+function isPlainRecordObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false
+  }
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
 /**
  * Recursively upgrades legacy `GErrorJSON` snapshots by lifting a lone
- * `google.rpc.ErrorInfo` detail into `json.info` when `json.info` is absent
- * and the detail can be represented faithfully without loss. Leaves nodes with
- * 0, 2+, or unrepresentable `ErrorInfo` details unchanged.
+ * canonical `type.googleapis.com/google.rpc.ErrorInfo` detail into `json.info`
+ * when `json.info` is absent and the detail can be represented faithfully
+ * without loss. Leaves nodes with 0, 2+, custom-prefix, or unrepresentable
+ * `ErrorInfo` details (as well as malformed nodes) unchanged so
+ * `GError.fromJSON()` reports the exact validation error. Returns canonical
+ * `GErrorJSON` keys (dropping unknown root properties, matching `fromJSON()`).
  */
 export function upgradeJSON(json: GErrorJSON): GErrorJSON {
   return upgradeNode(json, 0, { remainingNodes: HARD_CAP_MAX_NODES })
@@ -236,6 +248,17 @@ function upgradeNode(
     throw new RangeError('upgradeJSON exceeds the GError tree depth or node limit')
   }
   budget.remainingNodes -= 1
+  if (
+    !isPlainRecordObject(json) ||
+    typeof json.version !== 'number' ||
+    typeof json.code !== 'number' ||
+    typeof json.message !== 'string' ||
+    !Array.isArray(json.details) ||
+    (json.errors !== undefined && !Array.isArray(json.errors)) ||
+    (json.cause !== undefined && !isPlainRecordObject(json.cause))
+  ) {
+    return json
+  }
   let info = json.info
   let details = json.details
 
@@ -243,26 +266,33 @@ function upgradeNode(
     const errorInfoIndices: number[] = []
     for (let i = 0; i < json.details.length; i += 1) {
       const entry = json.details[i]
-      if (entry !== undefined && isErrorInfoTypeUrl(entry.typeUrl)) {
+      if (
+        isPlainRecordObject(entry) &&
+        typeof entry['typeUrl'] === 'string' &&
+        isErrorInfoTypeUrl(entry['typeUrl'])
+      ) {
         errorInfoIndices.push(i)
       }
     }
     if (errorInfoIndices.length === 1) {
       const idx = errorInfoIndices[0]!
-      try {
-        const lifted = tryLiftErrorInfoBytes(base64ToBytes(json.details[idx]!.value))
-        if (lifted !== undefined) {
-          info = lifted
-          details = json.details.filter((_, i) => i !== idx)
+      const candidate = json.details[idx]!
+      if (candidate.typeUrl === ERROR_INFO_TYPE_URL && typeof candidate.value === 'string') {
+        try {
+          const lifted = tryLiftErrorInfoBytes(base64ToBytes(candidate.value))
+          if (lifted !== undefined) {
+            info = lifted
+            details = json.details.filter((_, i) => i !== idx)
+          }
+        } catch {
+          // Keep invalid Base64 or unrepresentable detail untouched
         }
-      } catch {
-        // Keep invalid Base64 or unrepresentable detail untouched
       }
     }
   }
 
   const cause =
-    json.cause?.kind === 'error'
+    json.cause?.kind === 'error' && isPlainRecordObject(json.cause.error)
       ? { kind: 'error' as const, error: upgradeNode(json.cause.error, depth + 1, budget) }
       : json.cause
   if (json.errors !== undefined && json.errors.length > budget.remainingNodes) {

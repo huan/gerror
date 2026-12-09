@@ -4,13 +4,15 @@
  * Owns safe property inspection, primitive/object classification, and bounded
  * cycle-safe traversal for `GError.from()`. Never infers canonical RPC codes
  * from Node error codes or arbitrary `.code` fields, and never executes remote
- * constructors or `toJSON` hooks. Wraps non-aggregate native `Error`s with
+ * constructors or arbitrary `toJSON` hooks (except validated foreign `GError` snapshots
+ * via `deserializeGError`). Wraps non-aggregate native `Error`s with
  * `cause: original` and preserves `AggregateError` members and plain-object
  * diagnostics in private metadata.
  */
 
 import { Code } from './code.ts'
 import type { ErrorDiagnostics, GErrorOptions } from './data.ts'
+import { deserializeGError } from './deserialize.ts'
 import { DEFAULT_MAX_DEPTH, DEFAULT_MAX_ERRORS, DEFAULT_MAX_NODES } from './limits.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
 
@@ -245,6 +247,18 @@ export function normalizeToGError<T extends Error>(
     }
 
     if (isNativeError(value) && !isAggregateErrorInstance(value)) {
+      const toJsonProp = safeReadProperty(value, 'toJSON')
+      if (toJsonProp.present && typeof toJsonProp.value === 'function') {
+        try {
+          const snapshot = toJsonProp.value.call(value, {
+            diagnostics: 'include',
+            overflow: 'throw',
+          })
+          return deserializeGError(snapshot, createGError)
+        } catch {
+          // Fall through to standard native-Error wrapping so GError.from() stays total
+        }
+      }
       const nameProp = safeReadProperty(value, 'name')
       let code: Code = Code.Unknown
       if (nameProp.present) {

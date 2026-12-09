@@ -174,4 +174,73 @@ describe('GError.from()', () => {
     const proxied = new Proxy(new DOMException('p', 'AbortError'), {})
     assert.equal(GError.from(proxied).code, Code.Unknown)
   })
+
+  it('bridges foreign-copy and cross-realm GError instances in GError.from() without relaxing isGError()', async () => {
+    // Simulated foreign GError (Error subclass with toJSON, no #isGError brand)
+    class ForeignGError extends Error {
+      code = Code.NotFound
+      override name = 'ForeignPuppetError'
+      toJSON(opts?: { diagnostics?: string }) {
+        return {
+          version: 1,
+          code: this.code,
+          message: this.message,
+          details: [{ typeUrl: 'type.googleapis.com/acme.v1.Info', value: 'AQ==' }],
+          ...(opts?.diagnostics === 'include'
+            ? { diagnostics: { name: this.name, stack: this.stack } }
+            : {}),
+        }
+      }
+    }
+    const foreign = new ForeignGError('contact c1 missing')
+    assert.equal(GError.isGError(foreign), false)
+    const bridged = GError.from(foreign)
+    assert.equal(GError.isGError(bridged), true)
+    assert.equal(bridged.code, Code.NotFound)
+    assert.equal(bridged.message, 'contact c1 missing')
+    assert.equal(bridged.details.length, 1)
+    assert.equal(bridged.diagnostics?.name, 'ForeignPuppetError')
+
+    // Throwing or non-GError toJSON() falls back cleanly to standard Unknown wrap
+    class BadToJsonError extends Error {
+      toJSON() {
+        return { arbitrary: true }
+      }
+    }
+    const fromBadJson = GError.from(new BadToJsonError('bad'))
+    assert.equal(fromBadJson.code, Code.Unknown)
+    assert.equal(fromBadJson.message, 'bad')
+
+    class ThrowingToJsonError extends Error {
+      toJSON() {
+        throw new RangeError('overflow')
+      }
+    }
+    const fromThrowJson = GError.from(new ThrowingToJsonError('boom'))
+    assert.equal(fromThrowJson.code, Code.Unknown)
+    assert.equal(fromThrowJson.message, 'boom')
+
+    // Plain object (not Error.isError) with valid GErrorJSON toJSON() is NOT bridged
+    const plainSpoof = {
+      name: 'GError',
+      message: 'spoof',
+      toJSON: () => ({ version: 1, code: Code.NotFound, message: 'spoof', details: [] }),
+    }
+    assert.equal(GError.from(plainSpoof).code, Code.Unknown)
+
+    // Real cross-realm GError-like Error via node:vm
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const vm = await import('node:vm')
+      const crossRealm = vm.runInNewContext(`
+        Object.assign(new Error('cross-realm'), {
+          name: 'GError',
+          toJSON: () => ({ version: 1, code: 7, message: 'cross-realm', details: [] }),
+        })
+      `)
+      const restored = GError.from(crossRealm)
+      assert.equal(GError.isGError(restored), true)
+      assert.equal(restored.code, Code.PermissionDenied)
+      assert.equal(restored.message, 'cross-realm')
+    }
+  })
 })

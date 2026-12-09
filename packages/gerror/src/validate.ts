@@ -51,7 +51,12 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return false
   }
   const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
+  return (
+    proto === Object.prototype ||
+    proto === null ||
+    (Object.getPrototypeOf(proto) === null &&
+      Object.prototype.toString.call(value) === '[object Object]')
+  )
 }
 
 function assertAllowedKeys(

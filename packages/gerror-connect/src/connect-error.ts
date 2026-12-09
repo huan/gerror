@@ -127,6 +127,8 @@ export function toConnectError (
  * bounded `GError` preserving any valid canonical `Code` (otherwise `Code.Unknown`),
  * bounding `rawMessage` to `DEFAULT_MAX_MESSAGE_BYTES`, dropping all details, and
  * omitting remote diagnostics/cause as well as the local validation error.
+ * Caller-owned property/getter errors and local `error.cause` attachment remain
+ * outside the inbound fallback scope.
  */
 export function fromConnectError (
   error: ConnectError,
@@ -143,42 +145,46 @@ export function fromConnectError (
     throw new TypeError('fromConnectError() requires a ConnectError instance')
   }
 
+  // Snapshot caller-owned properties and convert outgoing/incoming entries
+  // before entering the inbound decode fallback boundary.
+  const rawCode = error.code
+  const rawMessage = error.rawMessage
+  const details: Any[] = []
+  for (const detail of error.details) {
+    if ('desc' in detail) {
+      const msg = create(detail.desc, detail.value)
+      details.push(
+        create(AnySchema, {
+          typeUrl: `type.googleapis.com/${detail.desc.typeName}`,
+          value: toBinary(detail.desc, msg),
+        }),
+      )
+    } else {
+      details.push(
+        create(AnySchema, {
+          typeUrl: typeUrlFromName(detail.type),
+          value: detail.value,
+        }),
+      )
+    }
+  }
+
+  const status = create(StatusSchema, {
+    code: rawCode,
+    message: rawMessage,
+    details,
+  })
+
   let data: GErrorData
   let gerror: GError
   try {
-    const details: Any[] = []
-    for (const detail of error.details) {
-      if ('desc' in detail) {
-        const msg = create(detail.desc, detail.value)
-        details.push(
-          create(AnySchema, {
-            typeUrl: `type.googleapis.com/${detail.desc.typeName}`,
-            value: toBinary(detail.desc, msg),
-          }),
-        )
-      } else {
-        details.push(
-          create(AnySchema, {
-            typeUrl: typeUrlFromName(detail.type),
-            value: detail.value,
-          }),
-        )
-      }
-    }
-
-    const status = create(StatusSchema, {
-      code: error.code,
-      message: error.rawMessage,
-      details,
-    })
-
     data = statusToData(status)
     gerror = GError.fromData(data)
   } catch (err) {
     if (onInvalid === 'fallback' && (err instanceof TypeError || err instanceof RangeError)) {
-      const safeCode = isCanonicalCode(error.code) ? error.code : Code.Unknown
-      const rawMessage = typeof error.rawMessage === 'string' ? error.rawMessage : ''
-      return new GError(boundUtf8Message(rawMessage, DEFAULT_MAX_MESSAGE_BYTES), {
+      const safeCode = isCanonicalCode(rawCode) ? rawCode : Code.Unknown
+      const boundedSource = typeof rawMessage === 'string' ? rawMessage : ''
+      return new GError(boundUtf8Message(boundedSource, DEFAULT_MAX_MESSAGE_BYTES), {
         code: safeCode,
       })
     }

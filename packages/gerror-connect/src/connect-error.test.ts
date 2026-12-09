@@ -461,16 +461,39 @@ describe('gerror-connect', () => {
     assert.equal(boundedFallback.cause, undefined)
     assert.doesNotThrow(() => boundedFallback.toData())
 
-    // 5. Unexpected non-TypeError/RangeError exceptions propagate even in fallback mode
-    const hostileConnect = new ConnectError('hostile', Code.Internal as unknown as ConnectCode)
-    Object.defineProperty(hostileConnect, 'details', {
-      get () {
-        throw new Error('unexpected getter failure')
-      },
-    })
-    assert.throws(
-      () => fromConnectError(hostileConnect, { onInvalid: 'fallback' }),
-      /unexpected getter failure/,
-    )
+    // 5. Caller-owned getter exceptions (even TypeError/RangeError sentinels) propagate in fallback mode
+    for (const sentinel of [
+      new TypeError('top-level TypeError sentinel'),
+      new RangeError('top-level RangeError sentinel'),
+      new Error('unexpected getter failure'),
+    ]) {
+      const hostileConnect = new ConnectError('hostile', Code.Internal as unknown as ConnectCode)
+      Object.defineProperty(hostileConnect, 'details', {
+        get () {
+          throw sentinel
+        },
+      })
+      assert.throws(
+        () => fromConnectError(hostileConnect, { onInvalid: 'fallback' }),
+        err => err === sentinel,
+      )
+    }
+
+    for (const sentinel of [
+      new TypeError('detail-field TypeError sentinel'),
+      new RangeError('detail-field RangeError sentinel'),
+    ]) {
+      const hostileDetailConnect = new ConnectError('hostile detail', Code.Internal as unknown as ConnectCode)
+      hostileDetailConnect.details.push({
+        get type () {
+          throw sentinel
+        },
+        value: new Uint8Array([1]),
+      } as never)
+      assert.throws(
+        () => fromConnectError(hostileDetailConnect, { onInvalid: 'fallback' }),
+        err => err === sentinel,
+      )
+    }
   })
 })

@@ -460,6 +460,7 @@ describe('gerror-connect', () => {
     assert.deepEqual(mixedFallback.details, [])
     assert.equal(mixedFallback.cause, undefined)
     assert.equal(mixedFallback.diagnostics, undefined)
+    assert.equal(mixedFallback.toData({ diagnostics: 'include' }).diagnostics, undefined)
     assert.doesNotThrow(() => mixedFallback.toData())
 
     // 4. Oversized multi-byte UTF-8 rawMessage and noncanonical code are bounded/normalized
@@ -582,6 +583,36 @@ describe('gerror-connect', () => {
         assert.equal(gerr.message, 'upstream unavailable')
         assert.equal(gerr.message.includes('premature EOF'), false)
         assert.deepEqual(gerr.details, [])
+        return true
+      },
+    )
+
+    // 1b. Relay with diagnostics: 'include' must NOT emit the relay server's own stack
+    const degradeDiagClient = createClient(
+      svc as never,
+      createRouterTransport(({ service }) => {
+        service(svc as never, {
+          async relay() {
+            try {
+              await upstreamClient.relay({})
+            } catch (err) {
+              throw toConnectError(err, { diagnostics: 'include' })
+            }
+            return {}
+          },
+        })
+      }),
+    ) as { relay: (req: Record<string, never>) => Promise<unknown> }
+
+    await assert.rejects(
+      () => degradeDiagClient.relay({}),
+      (err: unknown) => {
+        assert.ok(err instanceof ConnectError)
+        assert.equal(err.details.length, 0)
+        const gerr = fromConnectError(err)
+        assert.equal(gerr.code, Code.Unavailable)
+        assert.equal(gerr.message, 'upstream unavailable')
+        assert.equal(gerr.toData({ diagnostics: 'include' }).diagnostics, undefined)
         return true
       },
     )

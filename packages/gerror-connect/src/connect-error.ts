@@ -191,8 +191,11 @@ export function fromConnectError(error: ConnectError, options?: FromConnectError
     if (onInvalid === 'fallback' && (err instanceof TypeError || err instanceof RangeError)) {
       const safeCode = isCanonicalCode(rawCode) ? rawCode : Code.Unknown
       const boundedSource = typeof rawMessage === 'string' ? rawMessage : ''
-      return new GError(boundUtf8Message(boundedSource, DEFAULT_MAX_MESSAGE_BYTES), {
+      return GError.fromData({
+        version: 1,
         code: safeCode,
+        message: boundUtf8Message(boundedSource, DEFAULT_MAX_MESSAGE_BYTES),
+        details: [],
       })
     }
     throw err

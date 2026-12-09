@@ -5,7 +5,7 @@ Bidirectional `GError` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](ht
 ## Installation
 
 ```bash
-npm install gerror@next gerror-protobuf@next @bufbuild/protobuf
+npm install gerror gerror-protobuf @bufbuild/protobuf
 ```
 
 ## Public API Overview

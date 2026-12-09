@@ -7,7 +7,7 @@ Zero-dependency universal error core for ECMAScript and WinterTC runtimes (Node.
 ## Installation
 
 ```bash
-npm install gerror@next
+npm install gerror
 ```
 
 ## Public API Overview (Minimal 5-Piece Core)

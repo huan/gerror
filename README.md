@@ -3,7 +3,7 @@
 **Native by behavior. Standard by semantics. Portable by representation. Serializable by design.**
 
 [![NPM](https://github.com/huan/gerror/actions/workflows/npm.yml/badge.svg)](https://github.com/huan/gerror/actions/workflows/npm.yml)
-[![npm version](https://img.shields.io/npm/v/gerror/next.svg)](https://www.npmjs.com/package/gerror)
+[![npm version](https://img.shields.io/npm/v/gerror.svg)](https://www.npmjs.com/package/gerror)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 GError v2 is a universal error architecture bridging native ECMAScript `Error`, plain JSON data (`GErrorJSON`) for Redux/CQRS/event sourcing, `google.rpc.Status` (`gerror-protobuf`), and ConnectRPC (`gerror-connect`).
@@ -20,14 +20,16 @@ GError v2 is a universal error architecture bridging native ECMAScript `Error`, 
 
 ```bash
 # Core only (zero runtime dependencies)
-npm install gerror@next
+npm install gerror
 
 # With Protobuf google.rpc.Status support
-npm install gerror@next gerror-protobuf@next @bufbuild/protobuf
+npm install gerror gerror-protobuf @bufbuild/protobuf
 
 # With ConnectRPC v2 support
-npm install gerror@next gerror-protobuf@next gerror-connect@next @connectrpc/connect @bufbuild/protobuf
+npm install gerror gerror-protobuf gerror-connect @connectrpc/connect @bufbuild/protobuf
 ```
+
+Upgrading from `1.0.x`? See the [v1 to v2 Migration Guide](docs/migration-v1.md).
 
 ---
 

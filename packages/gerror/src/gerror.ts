@@ -154,7 +154,11 @@ export class GError extends Error {
   }
 
   /**
-   * Alias for `GError.fromData()`.
+   * Alias of `GError.fromData()`, completing the `toJSON()` ↔ `fromJSON()`
+   * pair alongside `toData()` ↔ `fromData()` and `stringify()` ↔ `parse()`.
+   *
+   * @throws {TypeError} When validation fails.
+   * @throws {RangeError} When resource budgets are exceeded.
    */
   static fromJSON(data: unknown, options?: ValidationOptions): GError {
     return GError.fromData(data, options)

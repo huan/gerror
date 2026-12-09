@@ -175,8 +175,9 @@ err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { pup
 
 **Migrating from `ErrorInfo` in `details` (2.1 and earlier).** A lone
 `ErrorInfo` detail without `info` is still accepted. Prefer `info` for new
-code. For stored `GErrorJSON`, run `upgradeJSON()` from `gerror-protobuf`
-before `GError.fromJSON()` to move a lone representable legacy detail into `info` on each
+code. For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
+`gerror-protobuf` (which takes a parsed `GErrorJSON` object) before
+`GError.fromJSON()` to move a lone representable legacy detail into `info` on each
 node. A 2.1.0 JSON reader accepts the new snapshot but ignores `info`.
 The deprecated `errorInfo(err)` helper returns a protobuf message derived
 from `info`, or reads the first legacy identity detail.
@@ -185,7 +186,7 @@ from `info`, or reads the first legacy identity detail.
 import { GError } from 'gerror'
 import { upgradeJSON } from 'gerror-protobuf'
 
-const err = GError.fromJSON(upgradeJSON(storedJson))
+const err = GError.fromJSON(upgradeJSON(JSON.parse(storedJson)))
 err.info?.reason
 ```
 

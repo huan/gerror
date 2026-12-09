@@ -408,6 +408,11 @@ describe('gerror-protobuf', () => {
     const unpacked = unpackDetail(packed, ErrorInfoSchema)
     assert.equal(unpacked?.domain, 'wechaty.dev')
     assert.equal(unpacked?.reason, 'PUPPET_NOT_READY')
+    assert.equal(
+      unpackDetail({ ...packed, typeUrl: `https://example.com/${ErrorInfoSchema.typeName}` }, ErrorInfoSchema)
+        ?.reason,
+      'PUPPET_NOT_READY',
+    )
     assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)
 
     // Oversized DebugInfo stack rejected by statusToData()

@@ -143,7 +143,9 @@ export function unpackDetail<Desc extends DescMessage> (
   detail: ErrorDetail,
   schema: Desc,
 ): MessageShape<Desc> | undefined {
-  if (detail.typeUrl !== `type.googleapis.com/${schema.typeName}`) {
+  const slashIdx = detail.typeUrl.lastIndexOf('/')
+  const typeName = slashIdx >= 0 ? detail.typeUrl.slice(slashIdx + 1) : detail.typeUrl
+  if (typeName !== schema.typeName) {
     return undefined
   }
   return fromBinary(schema, base64ToBytes(detail.value))

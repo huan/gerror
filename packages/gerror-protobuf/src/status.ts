@@ -50,6 +50,7 @@ const MAX_BYTES = 65_536
 const HARD_CAP_MAX_DEPTH = 32
 const HARD_CAP_MAX_NODES = 1024
 const HARD_CAP_MAX_BYTES = 1_048_576
+const MAX_CONTEXT_WIRE_BYTES = HARD_CAP_MAX_BYTES
 const MAX_INT32 = 2_147_483_647
 const MIN_INT32 = -2_147_483_648
 const textEncoder = new TextEncoder()
@@ -222,7 +223,11 @@ function encodeStatusNode (
   }
 
   if (hasContext) {
-    details.push(anyPack(ErrorContextSchema, ctx))
+    const packedContext = anyPack(ErrorContextSchema, ctx)
+    if (packedContext.value.byteLength > MAX_CONTEXT_WIRE_BYTES) {
+      throw new RangeError(`ErrorContext exceeds ${MAX_CONTEXT_WIRE_BYTES} bytes`)
+    }
+    details.push(packedContext)
   }
 
   return create(StatusSchema, {
@@ -273,8 +278,8 @@ function decodeStatusNode (
       throw new RangeError(`Any.typeUrl exceeds ${MAX_TYPE_URL_BYTES} UTF-8 bytes`)
     }
     if (any.typeUrl === ERROR_CONTEXT_TYPE_URL) {
-      if (any.value.byteLength > budget.maxBytes) {
-        throw new RangeError(`ErrorContext exceeds ${budget.maxBytes} bytes`)
+      if (any.value.byteLength > MAX_CONTEXT_WIRE_BYTES) {
+        throw new RangeError(`ErrorContext exceeds ${MAX_CONTEXT_WIRE_BYTES} bytes`)
       }
       if (errorContext !== undefined) {
         throw new TypeError('google.rpc.Status contains duplicate gerror.v1.ErrorContext details')

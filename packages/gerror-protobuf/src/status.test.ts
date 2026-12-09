@@ -542,5 +542,12 @@ describe('gerror-protobuf', () => {
         ),
       RangeError,
     )
+
+    // Small maxBytes (512) allows Status whose ErrorContext wire bytes (~1.1 KB) exceed JSON size (284 B)
+    const compactCause = Array.from({ length: 100 }, () => 0)
+    const compactErr = new GError('x', { code: Code.Unknown, cause: compactCause })
+    const compactOpts = { maxBytes: 512 }
+    const compactRestored = fromStatus(toStatus(compactErr, compactOpts), compactOpts)
+    assert.deepEqual(compactRestored.cause, compactCause)
   })
 })

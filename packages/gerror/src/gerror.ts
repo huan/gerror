@@ -17,7 +17,7 @@ import type {
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
-import { resolveValidationPolicy, utf8ByteLength, validateStandardBase64 } from './limits.ts'
+import { HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance } from './metadata.ts'
 import { normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
@@ -164,7 +164,9 @@ export class GError extends Error {
    *
    * Never executes remote constructors or overwrites the locally generated
    * `stack`. Remote diagnostics are preserved separately when present.
-   * When `json` is a string, enforces `maxBytes` (UTF-8) before `JSON.parse()`.
+   * When `json` is a string, enforces `HARD_CAP_MAX_BYTES` (O(1)) before
+   * `JSON.parse()` and applies `ValidationOptions` post-parse, identically to
+   * object input.
    *
    * @throws {TypeError} On invalid schema, version, `Code`, or Base64.
    * @throws {SyntaxError} When a string `json` is not valid JSON.
@@ -172,10 +174,9 @@ export class GError extends Error {
    */
   static fromJSON(json: unknown, options?: ValidationOptions): GError {
     if (typeof json === 'string') {
-      const policy = resolveValidationPolicy(options)
-      if (json.length > policy.maxBytes || utf8ByteLength(json) > policy.maxBytes) {
+      if (json.length > HARD_CAP_MAX_BYTES) {
         throw new RangeError(
-          `GError.fromJSON() input exceeds maximum serialized size (${policy.maxBytes} bytes)`,
+          `GError.fromJSON() input exceeds maximum serialized size (${HARD_CAP_MAX_BYTES} bytes)`,
         )
       }
       return deserializeGError(

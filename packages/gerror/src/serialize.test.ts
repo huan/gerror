@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 
 import { Code, GError } from './mod.ts'
 
-describe('GError serialization (toData / toJSON / stringify)', () => {
+describe('GError serialization (toJSON)', () => {
   it('produces minimal canonical GErrorJSON and omits diagnostics by default', () => {
     const err = new GError('Contact not found', { code: Code.NotFound })
     const data = err.toJSON()

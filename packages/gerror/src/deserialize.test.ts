@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 
 import { Code, GError, type GErrorJSON } from './mod.ts'
 
-describe('GError deserialization (fromData / fromJSON / parse)', () => {
+describe('GError deserialization (fromJSON)', () => {
   it('round-trips canonical GErrorJSON with deep equality under identical policy', () => {
     const original = new GError('outer', {
       code: Code.FailedPrecondition,
@@ -75,18 +75,19 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
   it('rejects malformed JSON, wrong version, OK code, invalid Base64, unknown keys, and nonfinite numbers', () => {
     assert.throws(() => GError.fromJSON(123 as never), TypeError)
     assert.throws(() => GError.fromJSON('{not-json'), SyntaxError)
-    assert.throws(() => GError.fromJSON('a'.repeat(1_048_577)), RangeError)
+    assert.throws(() => GError.fromJSON(`${'a'.repeat(1_048_577)}{not-json`), RangeError)
+    // Caller maxBytes applies post-parse symmetrically to object and pretty-printed string input
+    const compactSnapshot = new GError('pretty-ok', { code: Code.InvalidArgument }).toJSON()
+    const prettyJson = JSON.stringify(compactSnapshot, null, 2)
+    assert.equal(prettyJson.length > 64, true)
+    assert.equal(GError.fromJSON(prettyJson, { maxBytes: 64 }).message, 'pretty-ok')
+    assert.equal(GError.fromJSON(compactSnapshot, { maxBytes: 64 }).message, 'pretty-ok')
+    const oversizedSnapshot = new GError('too-big', { code: Code.Unknown }).toJSON()
+    assert.throws(() => GError.fromJSON(oversizedSnapshot, { maxBytes: 20 }), RangeError)
     assert.throws(
-      () =>
-        GError.fromJSON('{"version":1,"code":2,"message":"too-big","details":[]}', {
-          maxBytes: 20,
-        }),
+      () => GError.fromJSON(JSON.stringify(oversizedSnapshot), { maxBytes: 20 }),
       RangeError,
     )
-    // Multi-byte UTF-8 payload whose .length <= maxBytes yet UTF-8 byte length > maxBytes
-    const multiByte = `{"version":1,"code":2,"message":"${'中'.repeat(12)}","details":[]}`
-    assert.equal(multiByte.length <= 60, true)
-    assert.throws(() => GError.fromJSON(multiByte, { maxBytes: 60 }), RangeError)
 
     const valid: GErrorJSON = {
       version: 1,

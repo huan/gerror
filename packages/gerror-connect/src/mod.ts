@@ -7,6 +7,7 @@
 
 export {
   type ConnectErrorOptions,
+  type FromConnectErrorOptions,
   fromConnectError,
   toConnectError,
 } from './connect-error.ts'

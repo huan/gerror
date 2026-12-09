@@ -17,6 +17,16 @@ export const DEFAULT_MAX_DETAILS = 32
 export const DEFAULT_MAX_DETAIL_BYTES = 16_384
 export const DEFAULT_MAX_TYPE_URL_BYTES = 512
 export const DEFAULT_MAX_ERRORS = 32
+/** UTF-8 bytes of `GErrorInfo.domain`. */
+export const DEFAULT_MAX_INFO_DOMAIN_BYTES = 256
+/** UTF-8 bytes of `GErrorInfo.reason` (AIP-193 recommends at most 63 characters). */
+export const DEFAULT_MAX_INFO_REASON_BYTES = 128
+/** Entries in `GErrorInfo.metadata`. */
+export const DEFAULT_MAX_INFO_METADATA_ENTRIES = 32
+/** UTF-8 bytes of each `GErrorInfo.metadata` key. */
+export const DEFAULT_MAX_INFO_METADATA_KEY_BYTES = 128
+/** UTF-8 bytes of each `GErrorInfo.metadata` value. */
+export const DEFAULT_MAX_INFO_METADATA_VALUE_BYTES = 1024
 
 export const HARD_CAP_MAX_DEPTH = 32
 export const HARD_CAP_MAX_NODES = 1024

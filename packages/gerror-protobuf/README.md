@@ -18,7 +18,8 @@ npm install gerror gerror-protobuf @bufbuild/protobuf
 | `fromStatus(status, options?)` | Decode `google.rpc.Status` -> `GError` | Enforces `ValidationOptions` budgets & rejects `OK` (`0`) or duplicate `ErrorContext` |
 | `packDetail(schema, value)` | Pack a Protobuf detail -> `{ typeUrl, value }` | Use in `new GError(..., { details: [...] })` |
 | `unpackDetail(detail, schema)` | Unpack a single `ErrorDetail` -> typed message | Returns `undefined` when `typeUrl` doesn't match `schema.typeName` |
-| `errorInfo(errorOrSnapshot)` | Extract `google.rpc.ErrorInfo` from `GError` or `GErrorJSON` | Returns `undefined` if no `ErrorInfo` detail is present |
+| `upgradeJSON(json)` | Move a lone legacy `ErrorInfo` detail into `info` on every node | For stored pre-`info` `GErrorJSON`; call before `GError.fromJSON()`; never mutates input |
+| `errorInfo(errorOrSnapshot)` | **Deprecated:** read `err.info` | Returns `info` as an `ErrorInfo` message, else the first `ErrorInfo` detail, else `undefined` |
 | `createGErrorRegistry(...extraFiles)` | Create a Protobuf-ES v2 `Registry` | Preloaded with `gerror.v1.ErrorContext` + 10 standard `google.rpc.*` detail schemas |
 
 Re-exported schemas & types: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, `OmittedCause_Reason`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `HelpSchema`, `LocalizedMessageSchema`).
@@ -47,27 +48,20 @@ console.log(restored.code === Code.FailedPrecondition) // true
 console.log(restored.cause) // GError: db connection refused
 ```
 
-### 2. Typed Details (`ErrorInfo`, `RetryInfo`, etc.)
+### 2. Identity (`info`) and Typed Details (`RetryInfo`, etc.)
+
+`info` is sent as one `google.rpc.ErrorInfo` detail; `fromStatus()` lifts a
+lone valid `ErrorInfo` back into `info` (two or more stay in `details`).
+Other standard details go in `details` via `packDetail()`.
 
 ```ts
 import { Code, GError } from 'gerror'
-import {
-  ErrorInfoSchema,
-  errorInfo,
-  fromStatus,
-  packDetail,
-  toStatus,
-} from 'gerror-protobuf'
+import { fromStatus, packDetail, RetryInfoSchema, toStatus } from 'gerror-protobuf'
 
 const err = new GError('Rate limit exceeded', {
   code: Code.ResourceExhausted,
-  details: [
-    packDetail(ErrorInfoSchema, {
-      domain: 'api.example.com',
-      reason: 'QUOTA_EXCEEDED',
-      metadata: { tier: 'free' },
-    }),
-  ],
+  info: { domain: 'api.example.com', reason: 'QUOTA_EXCEEDED', metadata: { tier: 'free' } },
+  details: [packDetail(RetryInfoSchema, { retryDelay: { seconds: 30n } })],
   cause: new Error('redis quota bucket key:user:42 exhausted'),
 })
 
@@ -76,10 +70,9 @@ const saved = GError.fromJSON(err.toJSON())
 console.log((saved.cause as Error).message) // 'redis quota bucket key:user:42 exhausted'
 console.log(saved.diagnostics) // undefined
 
-// Send (RPC wire): redacts cause and omits diagnostics by default, while keeping ErrorInfo
+// Send (RPC wire): redacts cause and omits diagnostics by default, while keeping info
 const restored = fromStatus(toStatus(err))
-const info = errorInfo(restored)
-console.log(info?.reason, info?.metadata) // 'QUOTA_EXCEEDED' { tier: 'free' }
+console.log(restored.info?.reason, restored.info?.metadata) // 'QUOTA_EXCEEDED' { tier: 'free' }
 console.log(restored.toJSON().cause) // { kind: 'omitted', reason: 'redacted' }
 console.log(restored.diagnostics) // undefined
 ```

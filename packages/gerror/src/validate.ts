@@ -2,11 +2,12 @@
  * Strict schema and resource-budget validator for untrusted `GErrorJSON`.
  *
  * Owns structural validation of `GErrorJSON` (`version: 1`), canonical `Code`,
- * strict own-key checks, RFC 4648 Base64 detail verification, prototype-pollution
+ * `info` identity (via `info.ts`), strict own-key checks, RFC 4648 Base64 detail verification, prototype-pollution
  * guards, and bounded depth/node/UTF-8 byte budgets.
  */
 
 import { assertCode } from './code.ts'
+import { assertSingleIdentity, cloneInfo, snapshotInfo } from './info.ts'
 import type {
   ErrorCause,
   ErrorDetail,
@@ -332,6 +333,13 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
       details.push(validateDetail(entry, budget.foreignRealmRecords))
     }
 
+    const rawInfo = readOwnProperty(raw, 'info', budget.foreignRealmRecords)
+    const info =
+      rawInfo !== undefined
+        ? cloneInfo(snapshotInfo(rawInfo, 'GErrorJSON.info', budget.foreignRealmRecords))
+        : undefined
+    assertSingleIdentity(info, details, 'GErrorJSON')
+
     const rawDiagnostics = readOwnProperty(raw, 'diagnostics', budget.foreignRealmRecords)
     const diagnostics =
       rawDiagnostics !== undefined
@@ -369,6 +377,7 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
       code,
       message,
       details,
+      ...(info !== undefined ? { info } : {}),
       ...(diagnostics !== undefined ? { diagnostics } : {}),
       ...(cause !== undefined ? { cause } : {}),
       ...(errors !== undefined ? { errors } : {}),

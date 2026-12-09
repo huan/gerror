@@ -2,7 +2,7 @@
  * Core `GError` runtime class extending native ECMAScript `Error`.
  *
  * Owns native `Error` inheritance, canonical `Code` enforcement, immutable
- * `details` snapshots, unforgeable instance branding (`isGError`), and
+ * `details` and `info` (identity) snapshots, unforgeable instance branding (`isGError`), and
  * delegation to normalization, serialization, and deserialization helpers.
  * Zero runtime dependencies.
  */
@@ -11,12 +11,14 @@ import { assertCode, Code } from './code.ts'
 import type {
   ErrorDetail,
   ErrorDiagnostics,
+  GErrorInfo,
   GErrorJSON,
   GErrorOptions,
   SerializationOptions,
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
+import { assertSingleIdentity, snapshotInfo } from './info.ts'
 import { DEFAULT_MAX_NODES, HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance, setGErrorMetadata } from './metadata.ts'
 import { normalizeAggregateMembers, normalizeToGError } from './normalize.ts'
@@ -77,6 +79,14 @@ export class GError extends Error {
   readonly details: readonly ErrorDetail[]
 
   /**
+   * The error's identity (`google.rpc.ErrorInfo` fields: `domain`, `reason`,
+   * `metadata`), deeply frozen, or `undefined` when it has none. `code` says
+   * what a caller should do; `info.reason` says why, stably enough to branch
+   * on. `metadata` is always present (possibly empty).
+   */
+  readonly info: GErrorInfo | undefined
+
+  /**
    * Creates a new `GError` with native `Error` behavior and optional RPC code,
    * `details`, and `cause`.
    *
@@ -84,13 +94,16 @@ export class GError extends Error {
    * (such as `null`) are ignored, and `cause` is forwarded only when `options`
    * is an object or function containing `'cause'`.
    *
-   * `code` and `details` are defined as `{ writable: false, configurable: true }`
-   * own properties. Class-field overrides (`override readonly code = ...`) are
-   * allowed but writable; prefer `super(msg, { code, details })` to keep them
-   * read-only.
+   * `code`, `details` and `info` are defined as
+   * `{ writable: false, configurable: true }` own properties. Class-field
+   * overrides (`override readonly code = ...`) are allowed but writable; prefer
+   * `super(msg, { code, details, info })` to keep them read-only.
    *
-   * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
-   *   `options.details` is malformed or has invalid Base64 `value`.
+   * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, when
+   *   `options.details` is malformed or has invalid Base64 `value`, when
+   *   `options.info` is malformed, or when `options.info` is combined with a
+   *   `google.rpc.ErrorInfo` entry in `options.details`.
+   * @throws {RangeError} When `options.info` exceeds a `DEFAULT_MAX_INFO_*` limit.
    */
   constructor(message?: string, options?: GErrorOptions) {
     const hasCause =
@@ -102,8 +115,12 @@ export class GError extends Error {
 
     this.code = options?.code === undefined ? Code.Unknown : assertCode(options.code)
     this.details = copyDetails(options?.details)
+    this.info =
+      options?.info === undefined ? undefined : snapshotInfo(options.info, 'GError options.info')
+    assertSingleIdentity(this.info, this.details, 'GError options')
     Object.defineProperty(this, 'code', { writable: false, configurable: true })
     Object.defineProperty(this, 'details', { writable: false, configurable: true })
+    Object.defineProperty(this, 'info', { writable: false, configurable: true })
     markGErrorInstance(this)
     if (options?.errors !== undefined) {
       const errors = options.errors as Iterable<unknown>

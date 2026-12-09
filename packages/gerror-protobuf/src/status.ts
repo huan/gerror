@@ -5,6 +5,11 @@
  * generated Protobuf-ES v2 schemas (`google.rpc.Status`, `gerror.v1.ErrorContext`,
  * `google.rpc.DebugInfo`) while preserving unknown `Any` detail bytes and
  * third-party `DebugInfo` entries.
+ *
+ * Identity mapping: `GErrorJSON.info` is packed as the first
+ * `google.rpc.ErrorInfo` entry of `Status.details`; on decode a lone valid
+ * `ErrorInfo` is lifted back into `info` (see `liftErrorInfo`), while two or
+ * more stay in `details` untouched.
  */
 
 import { create } from '@bufbuild/protobuf'
@@ -37,10 +42,12 @@ import {
 import {
   anyToDetail,
   DEBUG_INFO_TYPE_URL,
+  decodeErrorInfoDetail,
   detailToAny,
   ERROR_CONTEXT_TYPE_URL,
   GERROR_STACK_DETAIL_TAG,
   jsonToProtoValue,
+  liftErrorInfo,
   protoValueToJson,
 } from './details.ts'
 import {
@@ -49,7 +56,7 @@ import {
   OmittedCause_Reason,
   OmittedCauseSchema,
 } from './generated/gerror/v1/error_context_pb.ts'
-import { DebugInfoSchema } from './generated/google/rpc/error_details_pb.ts'
+import { DebugInfoSchema, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 import { type Status, StatusSchema } from './generated/google/rpc/status_pb.ts'
 
 const MAX_CONTEXT_WIRE_BYTES = HARD_CAP_MAX_BYTES
@@ -151,6 +158,19 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
     return any
   })
 
+  if (data.info !== undefined) {
+    details.unshift(
+      anyPack(
+        ErrorInfoSchema,
+        create(ErrorInfoSchema, {
+          domain: data.info.domain,
+          reason: data.info.reason,
+          metadata: { ...data.info.metadata },
+        }),
+      ),
+    )
+  }
+
   if (data.diagnostics?.stack !== undefined) {
     const debugInfo = create(DebugInfoSchema, {
       detail: GERROR_STACK_DETAIL_TAG,
@@ -236,7 +256,9 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
   if (utf8Bytes(status.message) > MAX_MESSAGE_BYTES) {
     throw new RangeError(`google.rpc.Status.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
   }
-  if (status.details.length > MAX_DETAILS + 2) {
+  // Room for the reserved entries: ErrorInfo (identity), gerror.v1.stack
+  // DebugInfo, and gerror.v1.ErrorContext.
+  if (status.details.length > MAX_DETAILS + 3) {
     throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
   }
 
@@ -249,7 +271,7 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     originalRpcCode = status.code
   }
 
-  const details: ErrorDetail[] = []
+  const rawDetails: ErrorDetail[] = []
   let errorContext: ErrorContext | undefined
   let stackFromDebugInfo: string | undefined
 
@@ -292,10 +314,12 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     if (any.value.byteLength > MAX_DETAIL_BYTES) {
       throw new RangeError(`Any.value exceeds ${MAX_DETAIL_BYTES} bytes`)
     }
-    details.push(anyToDetail(any))
-    if (details.length > MAX_DETAILS) {
-      throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
-    }
+    rawDetails.push(anyToDetail(any))
+  }
+
+  const { details, info } = liftErrorInfo(rawDetails, decodeErrorInfoDetail)
+  if (details.length > MAX_DETAILS) {
+    throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
   }
 
   let name: string | undefined
@@ -352,6 +376,7 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     code,
     message: status.message,
     details,
+    ...(info !== undefined ? { info } : {}),
     ...(diagnostics !== undefined ? { diagnostics } : {}),
     ...(cause !== undefined ? { cause } : {}),
     ...(errors !== undefined ? { errors } : {}),
@@ -362,7 +387,8 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
  * Builds a minimal degraded `GErrorJSON` snapshot when Status encoding exceeds budget.
  *
  * Keeps `data.message` verbatim because `data` already passed core serialization
- * under the same `DEFAULT_MAX_MESSAGE_BYTES` (8192-byte) limit.
+ * under the same `DEFAULT_MAX_MESSAGE_BYTES` (8192-byte) limit, and keeps
+ * `data.info` because it is bounded and is what callers branch on.
  */
 function degradeStatusData(data: GErrorJSON): GErrorJSON {
   let cause: ErrorCause | undefined
@@ -374,6 +400,7 @@ function degradeStatusData(data: GErrorJSON): GErrorJSON {
     code: data.code,
     message: data.message,
     details: [],
+    ...(data.info !== undefined ? { info: data.info } : {}),
     ...(cause !== undefined ? { cause } : {}),
   }
 }

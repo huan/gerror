@@ -68,6 +68,11 @@ assert.deepEqual(Object.keys(limitsMod).sort(), [
   'DEFAULT_MAX_DETAILS',
   'DEFAULT_MAX_DETAIL_BYTES',
   'DEFAULT_MAX_ERRORS',
+  'DEFAULT_MAX_INFO_DOMAIN_BYTES',
+  'DEFAULT_MAX_INFO_METADATA_ENTRIES',
+  'DEFAULT_MAX_INFO_METADATA_KEY_BYTES',
+  'DEFAULT_MAX_INFO_METADATA_VALUE_BYTES',
+  'DEFAULT_MAX_INFO_REASON_BYTES',
   'DEFAULT_MAX_MESSAGE_BYTES',
   'DEFAULT_MAX_NODES',
   'DEFAULT_MAX_STACK_BYTES',
@@ -84,7 +89,8 @@ for (const pkg of ['gerror', 'gerror-protobuf', 'gerror-connect']) {
   assert.equal(existsSync(`node_modules/${pkg}/NOTICE`), true, `${pkg} missing NOTICE`)
 }
 
-const err = new GError('packed test', { code: Code.NotFound, cause: { id: 42 } })
+const info = { domain: 'gerror.dev', reason: 'PACKED', metadata: { k: 'v' } }
+const err = new GError('packed test', { code: Code.NotFound, info, cause: { id: 42 } })
 const parsed = GError.fromJSON(JSON.stringify(err))
 const fromProto = fromStatus(toStatus(parsed, { cause: 'include' }))
 const fromConnect = fromConnectError(toConnectError(fromProto, { cause: 'include' }))
@@ -92,5 +98,6 @@ const fromConnect = fromConnectError(toConnectError(fromProto, { cause: 'include
 assert.equal(fromConnect.code, Code.NotFound)
 assert.equal(fromConnect.message, 'packed test')
 assert.deepEqual(fromConnect.cause, { id: 42 })
+assert.deepEqual(fromConnect.info, info)
 console.log(`pack-testing passed on Node ${process.version}`)
 EOF

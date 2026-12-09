@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Code, GError } from 'gerror'
 import { ErrorInfoSchema, fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
 
@@ -34,12 +34,20 @@ describe('Go <-> TypeScript google.rpc.Status interoperability', () => {
 
     assert.equal(gerr.code, Code.FailedPrecondition)
     assert.equal(gerr.message, 'go puppet not ready')
-    assert.equal(gerr.details.length, 3)
-    assert.equal(gerr.details[2]?.typeUrl, 'type.googleapis.com/acme.v1.GoOpaque')
+    // Go's lone ErrorInfo is identity: lifted into info, the rest keep order.
+    assert.deepEqual(gerr.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'go-1' },
+    })
+    assert.equal(gerr.details.length, 2)
+    assert.equal(gerr.details[1]?.typeUrl, 'type.googleapis.com/acme.v1.GoOpaque')
 
-    // Re-encode in TypeScript and verify unknown Any bytes survived untouched
+    // Re-encode in TypeScript: info goes back first, so Go sees its original
+    // order, and unknown Any bytes survive untouched.
     const reEncoded = toBinary(StatusSchema, toStatus(gerr))
     const reDecoded = fromBinary(StatusSchema, reEncoded)
+    assert.equal(reDecoded.details[0]?.typeUrl, `type.googleapis.com/${ErrorInfoSchema.typeName}`)
     assert.deepEqual(reDecoded.details[2]?.value, new Uint8Array([0xde, 0xad, 0xbe, 0xef]))
   })
 
@@ -47,18 +55,10 @@ describe('Go <-> TypeScript google.rpc.Status interoperability', () => {
     const dir = mkdtempSync(join(tmpdir(), 'gerror-ts-interop-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
 
-    const errInfo = create(ErrorInfoSchema, {
-      domain: 'wechaty.dev',
-      reason: 'PUPPET_NOT_READY',
-      metadata: { puppetId: 'ts-1' },
-    })
     const gerr = new GError('ts puppet not ready', {
       code: Code.FailedPrecondition,
+      info: { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { puppetId: 'ts-1' } },
       details: [
-        {
-          typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-          value: Buffer.from(toBinary(ErrorInfoSchema, errInfo)).toString('base64'),
-        },
         {
           typeUrl: 'type.googleapis.com/acme.v1.TsOpaque',
           value: Buffer.from([0xca, 0xfe, 0xba, 0xbe]).toString('base64'),

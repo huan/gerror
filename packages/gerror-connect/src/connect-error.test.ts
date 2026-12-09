@@ -58,7 +58,13 @@ describe('gerror-connect', () => {
     assert.equal(GError.isGError(restored), true)
     assert.equal(restored.code, Code.FailedPrecondition)
     assert.equal(restored.message, 'puppet not ready')
-    assert.equal(restored.details.length, 1)
+    // The lone legacy ErrorInfo detail arrives as identity in info.
+    assert.equal(restored.details.length, 0)
+    assert.deepEqual(restored.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
     assert.equal(GError.isGError(restored.cause), true)
     assert.equal((restored.cause as GError).code, Code.DeadlineExceeded)
   })
@@ -98,6 +104,30 @@ describe('gerror-connect', () => {
     assert.equal(fromOutgoing.code, Code.Unavailable)
     assert.equal(fromOutgoing.cause, localCause)
     assert.equal(fromOutgoing.details.length, 1)
+  })
+
+  it('carries info across toConnectError / fromConnectError and through a local native cause', () => {
+    const info = { domain: 'wechaty.js.org', reason: 'LIFECYCLE_STOPPED', metadata: { id: 'p1' } }
+    const restored = fromConnectError(
+      toConnectError(new GError('stopped', { code: Code.FailedPrecondition, info })),
+    )
+    assert.deepEqual(restored.info, info)
+    assert.equal(restored.details.length, 0)
+
+    // A local ConnectError with a native cause takes the cause-preserving path;
+    // identity sent as its lone ErrorInfo detail must still land in info.
+    const localCause = new Error('socket closed')
+    const local = new ConnectError(
+      'stopped',
+      ConnectCode.FailedPrecondition,
+      undefined,
+      [{ desc: ErrorInfoSchema, value: create(ErrorInfoSchema, info) }],
+      localCause,
+    )
+    const fromLocal = fromConnectError(local)
+    assert.equal(fromLocal.cause, localCause)
+    assert.deepEqual(fromLocal.info, info)
+    assert.equal(fromLocal.details.length, 0)
   })
 
   it('supports cancellation, deadline, and rejects non-ConnectError input in fromConnectError', () => {
@@ -312,14 +342,17 @@ describe('gerror-connect', () => {
       (err: unknown) => {
         const gerr = fromConnectError(err as ConnectError)
         assert.equal(gerr.code, Code.Unavailable)
+        // Unknown details keep their bytes and order; the lone legacy
+        // ErrorInfo is lifted into info at the first hop and stays there.
         assert.deepEqual(
           gerr.details.map((d) => d.typeUrl),
-          [
-            'type.googleapis.com/acme.CustomFirst',
-            `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-            'type.googleapis.com/acme.CustomLast',
-          ],
+          ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
         )
+        assert.deepEqual(gerr.info, {
+          domain: 'wechaty.dev',
+          reason: 'RATE_LIMITED',
+          metadata: {},
+        })
         return true
       },
     )
@@ -381,13 +414,10 @@ describe('gerror-connect', () => {
           assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
           assert.deepEqual(
             gerr.details.map((d) => d.typeUrl),
-            [
-              'type.googleapis.com/acme.CustomFirst',
-              `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-              'type.googleapis.com/acme.CustomLast',
-            ],
+            ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
             `${proto.name} detail order`,
           )
+          assert.equal(gerr.info?.reason, 'RATE_LIMITED', `${proto.name} info`)
           return true
         },
       )

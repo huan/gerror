@@ -5,12 +5,20 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Error identity in core (`#45`, supersedes Decision 12):** `new GError(message, { info: { domain, reason, metadata? } })` and the frozen `err.info` / optional `GErrorJSON.info` carry `google.rpc.ErrorInfo` fields without protobuf. `info` is validated with UTF-8 byte limits (new `DEFAULT_MAX_INFO_*` in `gerror/limits`), counts toward `maxBytes`, and survives `overflow: 'degrade'`. Combining `info` with a `google.rpc.ErrorInfo` entry in `details` throws `TypeError`; a lone legacy `ErrorInfo` detail without `info` remains valid.
+- **Wire mapping for `info` (`gerror-protobuf`, `gerror-connect`):** `toStatus()` / `toConnectError()` pack `info` as the first `google.rpc.ErrorInfo` detail; `fromStatus()` / `fromConnectError()` lift exactly one valid `ErrorInfo` into `info` (two or more, or one core rejects, stay in `details`). The packed `ErrorInfo` does not count against the 32-detail budget on decode.
+- **`upgradeJSON(json)` (`gerror-protobuf`):** Returns a copy of pre-`info` `GErrorJSON` with each node's lone valid `ErrorInfo` detail moved into `info` (including `cause.error` and `errors[]`), for use before `GError.fromJSON()`.
 - **Cross-copy `GError.from()` bridge (`#44`, Decision 11):** `GError.from()` now recognizes foreign-copy and cross-realm `GError` instances (including subclasses) via `Error.isError(value)` + callable `toJSON()` validated through `GError.fromJSON()`, preserving `code`, `details`, `errors`, `cause`, and `diagnostics` while keeping `GError.isGError()` strict to `#isGError`.
 - **Constructor `options.errors` (`#48`):** `new GError(message?, { code, errors })` now accepts `errors?: Iterable<unknown>`, normalizing members under the same bounded aggregate rules as `GError.from(new AggregateError(...))` (omitting empty `errors: []`).
 - **Standard `AbortError` & `TimeoutError` mapping (`#47`):** `GError.from()` now maps native `Error.isError` instances named `'AbortError'` to `Code.Cancelled` and `'TimeoutError'` to `Code.DeadlineExceeded` (covering `DOMException`, Node `timers/promises` / `events.once` aborts, and cross-realm errors while keeping the original error as `cause` with no `originalCode`, and preserving cross-realm `Error` causes in `toJSON()`). `Object.create(Error.prototype)` and `Proxy`-wrapped errors take the generic object path, and cross-realm `AggregateError`s remain on the plain-error path.
 
 ### Changed
+- **Lone `ErrorInfo` decodes into `info`:** A `Status` or `ConnectError` carrying exactly one valid `google.rpc.ErrorInfo` now decodes with that entry in `info` instead of `details` (other details keep their order). Code that read it from `details` should read `err.info` (or the deprecated `errorInfo(err)`, which handles both).
+- **Forward compatibility:** `GErrorJSON` containing `info` is rejected by gerror ≤ 2.1 readers (strict own keys). Wire `Status` remains readable by every version.
 - **Cyclic `GErrorJSON` rejection:** `GError.fromJSON()` now throws `TypeError` (`Cyclic reference in GErrorJSON...`) immediately on cyclic object graphs instead of exhausting the node/depth budget with `RangeError`.
+
+### Deprecated
+- **`errorInfo(err)` (`gerror-protobuf`):** Read `err.info` instead. It now returns `err.info` when set (as an `ErrorInfo` message) and otherwise keeps the 2.1 first-detail fallback.
 
 ## [2.1.0] - 2026-12-09
 

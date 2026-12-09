@@ -4,6 +4,12 @@
  * Owns recursive `toData()` conversion with active-path `WeakSet` cycle
  * detection, shared node budgets, UTF-8 byte limits, `detailPolicy` execution
  * on detached copies, and explicit diagnostic disclosure (`omit` by default).
+ *
+ * `info` (identity) is emitted with each node and counts toward `maxBytes`.
+ * Under `overflow: 'degrade'` the envelope keeps `code` and `info` and shortens
+ * the message first, because `info` is small and is what callers branch on;
+ * `info` is dropped only when even an empty-message envelope with it exceeds
+ * `maxBytes`.
  */
 
 import { assertCode, Code } from './code.ts'
@@ -11,6 +17,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
+  GErrorInfo,
   GErrorJSON,
   JsonValue,
   SerializationOptions,
@@ -29,6 +36,7 @@ import {
   utf8ByteLength,
   validateStandardBase64,
 } from './limits.ts'
+import { cloneInfo } from './info.ts'
 import { getGErrorMetadata, isBrandedGError } from './metadata.ts'
 import { isNativeError } from './normalize.ts'
 
@@ -221,12 +229,21 @@ function buildDiagnostics(err: Error): ErrorDiagnostics | undefined {
 function readGErrorFields(err: Error): {
   readonly code: Code
   readonly details: readonly ErrorDetail[]
+  readonly info: GErrorInfo | undefined
 } {
   if (!isBrandedGError(err)) {
-    return { code: Code.Unknown, details: [] }
+    return { code: Code.Unknown, details: [], info: undefined }
   }
-  const candidate = err as Error & { code: Code; details: readonly ErrorDetail[] }
-  return { code: assertCode(candidate.code), details: candidate.details }
+  const candidate = err as Error & {
+    code: Code
+    details: readonly ErrorDetail[]
+    info: GErrorInfo | undefined
+  }
+  return {
+    code: assertCode(candidate.code),
+    details: candidate.details,
+    info: candidate.info !== undefined ? cloneInfo(candidate.info) : undefined,
+  }
 }
 
 function hasCauseForRedaction(error: Error): boolean {
@@ -257,7 +274,7 @@ function serializeErrorNode(
 
   ctx.activePath.add(err)
   try {
-    const { code, details: rawDetails } = readGErrorFields(err)
+    const { code, details: rawDetails, info } = readGErrorFields(err)
     const rawMessage = typeof err.message === 'string' ? err.message : ''
     if (utf8ByteLength(rawMessage) > DEFAULT_MAX_MESSAGE_BYTES) {
       throwBudgetError(ctx, `GError.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
@@ -321,6 +338,7 @@ function serializeErrorNode(
       code,
       message: rawMessage,
       details,
+      ...(info !== undefined ? { info } : {}),
       ...(diagnostics !== undefined ? { diagnostics } : {}),
       ...(cause !== undefined ? { cause } : {}),
       ...(errors !== undefined ? { errors } : {}),
@@ -335,7 +353,7 @@ function buildDegradedGErrorJSON(
   maxBytes: number,
   causePolicy: 'redact' | 'include',
 ): GErrorJSON {
-  const { code } = readGErrorFields(error)
+  const { code, info } = readGErrorFields(error)
   const rawMessage = typeof error.message === 'string' ? error.message : ''
   const meta = getGErrorMetadata(error)
 
@@ -350,16 +368,29 @@ function buildDegradedGErrorJSON(
     cause = { kind: 'omitted', reason: 'size-limit' }
   }
 
-  const makeEnvelope = (message: string): GErrorJSON => ({
-    version: 1,
-    code,
-    message,
-    details: [],
-    ...(cause !== undefined ? { cause } : {}),
-  })
+  const makeEnvelope =
+    (withInfo: boolean) =>
+    (message: string): GErrorJSON => ({
+      version: 1,
+      code,
+      message,
+      details: [],
+      ...(withInfo && info !== undefined ? { info } : {}),
+      ...(cause !== undefined ? { cause } : {}),
+    })
 
-  const message = fitDegradedMessage(rawMessage, makeEnvelope, maxBytes)
-  return makeEnvelope(message)
+  // Keep identity when it fits: it is what callers branch on.
+  if (info !== undefined) {
+    try {
+      return makeEnvelope(true)(fitDegradedMessage(rawMessage, makeEnvelope(true), maxBytes))
+    } catch (err) {
+      if (!(err instanceof RangeError)) {
+        throw err
+      }
+    }
+  }
+  const message = fitDegradedMessage(rawMessage, makeEnvelope(false), maxBytes)
+  return makeEnvelope(false)(message)
 }
 
 /**

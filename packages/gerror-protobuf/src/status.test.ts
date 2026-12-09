@@ -80,7 +80,13 @@ describe('gerror-protobuf', () => {
 
     const gerr = fromStatus(status)
     assert.equal(gerr.code, Code.FailedPrecondition)
-    assert.equal(gerr.details.length, 4)
+    // A lone ErrorInfo is identity: lifted into info, the rest stay in order.
+    assert.deepEqual(gerr.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(gerr.details.length, 3)
 
     const roundTripped = toStatus(gerr)
     const roundTrippedBytes = toBinary(StatusSchema, roundTripped)
@@ -608,7 +614,8 @@ describe('gerror-protobuf', () => {
         { overflow: 'throw' },
       ),
     )
-    assert.equal(hugeRedacted.details.length, 1)
+    assert.equal(hugeRedacted.details.length, 0)
+    assert.equal(hugeRedacted.info?.reason, 'PUPPET_NOT_READY')
     assert.deepEqual(hugeRedacted.toJSON().cause, { kind: 'omitted', reason: 'redacted' })
 
     // Degraded minimal envelope (oversized message + cause) still reports reason: 'redacted'

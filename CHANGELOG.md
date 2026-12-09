@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - **Connect relay fallback (`#28`, Decision 14):** `toConnectError(error, options)` forwards `onInvalid: 'fallback'` when relaying an existing `ConnectError` under default `overflow: 'degrade'` (preserving upstream code/message with empty details).
 
 ### Changed
+- **`toConnectError()` non-`GError` privacy default & wire-only relay (`#24` Row 11):** Non-`GError`, non-`ConnectError` inputs now map to `Code.Internal` / `'internal error'` (origin-free, no stack/cause leak even under `{ diagnostics: 'include' }`) with the original value kept locally on `connectError.cause`. Relaying an existing `ConnectError` forwards wire state only and never sends process-local `ConnectError.cause` over the wire.
 - **Strict `toConnectError()` options validation (`#28`):** Passing `null` or non-object `options` to `toConnectError()` now throws `TypeError`, matching `fromConnectError()` and core serialization options.
 
 ## [2.1.0-alpha.0] - 2026-11-27

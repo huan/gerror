@@ -86,7 +86,9 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     assert.throws(() => GError.fromData(null), TypeError)
     assert.throws(() => GError.fromData({ ...valid, version: 2 }), TypeError)
     assert.throws(() => GError.fromData({ ...valid, code: 0 }), TypeError)
-    assert.throws(() => GError.fromData({ ...valid, extra: true }), TypeError)
+    const forwardCompat = GError.fromData({ ...valid, futureField: 'v2.2' })
+    assert.equal(forwardCompat.code, Code.NotFound)
+    assert.equal(forwardCompat.message, 'missing')
     assert.throws(
       () => GError.fromData({ ...valid, details: [{ typeUrl: 'a', value: 'bad!' }] }),
       TypeError,

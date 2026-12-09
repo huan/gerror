@@ -21,7 +21,9 @@ describe('GError.from()', () => {
     assert.equal(GError.isGError(gerr), true)
     assert.equal(gerr.code, Code.Unknown)
     assert.equal(gerr.message, 'bad input')
-    assert.equal(gerr.cause, cause)
+    assert.equal(gerr.cause, nativeErr)
+    assert.equal((gerr.cause as Error).cause, cause)
+    assert.equal(gerr.diagnostics, undefined)
 
     const agg = new AggregateError([new Error('a'), new Error('b')], 'multiple')
     const gAgg = GError.from(agg)

@@ -62,6 +62,14 @@ describe('GError', () => {
     })
     assert.equal(Object.isFrozen(err.details), true)
     assert.equal(Object.isFrozen(err.details[0]), true)
+    assert.equal(Object.getOwnPropertyDescriptor(err, 'code')?.writable, false)
+    assert.equal(Object.getOwnPropertyDescriptor(err, 'details')?.writable, false)
+    assert.throws(() => {
+      ;(err as { code: Code }).code = Code.Internal
+    }, TypeError)
+    assert.throws(() => {
+      ;(err as { details: unknown[] }).details = []
+    }, TypeError)
   })
 
   it('rejects malformed options.details', () => {
@@ -71,6 +79,27 @@ describe('GError', () => {
       () => new GError('bad', { details: [{ typeUrl: 123, value: 'a' }] as never }),
       TypeError,
     )
+    assert.throws(
+      () => new GError('bad', { details: [{ typeUrl: 'a', value: 'bad!' }] }),
+      TypeError,
+    )
+    assert.throws(() => new GError('bad', { details: [{ typeUrl: 'a', value: 'AQ' }] }), TypeError)
+
+    let reads = 0
+    const shiftingDetail = {
+      typeUrl: 'a',
+      get value() {
+        reads += 1
+        return reads === 1 ? 'AQID' : 'bad!'
+      },
+    }
+    const stableFromGetter = new GError('ok', { details: [shiftingDetail] })
+    assert.equal(stableFromGetter.details[0]?.value, 'AQID')
+    assert.equal(reads, 1)
+
+    const fnCause = new Error('fn-cause')
+    const fnOpts = Object.assign(() => {}, { cause: fnCause })
+    assert.equal(new GError('fn', fnOpts as never).cause, fnCause)
   })
 
   it('uses unforgeable private branding in GError.isGError()', () => {
@@ -109,5 +138,38 @@ describe('GError', () => {
     const json = GError.stringify(normalized, { diagnostics: 'include' })
     const parsed = JSON.parse(json) as { diagnostics?: { name?: string } }
     assert.equal(parsed.diagnostics?.name, 'AggregateError')
+  })
+
+  it('supports typed subclasses with class-field or super() code overrides', () => {
+    class NotFoundError extends GError {
+      override readonly code = Code.NotFound
+    }
+    const sub = new NotFoundError('missing')
+    assert.equal(sub instanceof NotFoundError, true)
+    assert.equal(GError.isGError(sub), true)
+    assert.equal(sub.code, Code.NotFound)
+    assert.equal(sub.toData().code, Code.NotFound)
+    // Class-field initializers overwrite descriptors as writable; prefer super(msg, { code })
+    assert.doesNotThrow(() => {
+      ;(sub as { code: Code }).code = Code.Internal
+    })
+
+    class InvalidCodeSubError extends GError {
+      override readonly code = 0 as Code
+    }
+    const invalidSub = new InvalidCodeSubError('bad')
+    assert.throws(() => invalidSub.toData(), TypeError)
+    assert.throws(() => invalidSub.toJSON(), TypeError)
+
+    class SuperNotFoundError extends GError {
+      constructor(msg: string) {
+        super(msg, { code: Code.NotFound })
+      }
+    }
+    const superSub = new SuperNotFoundError('missing')
+    assert.equal(superSub.code, Code.NotFound)
+    assert.throws(() => {
+      ;(superSub as { code: Code }).code = Code.Internal
+    }, TypeError)
   })
 })

@@ -15,6 +15,10 @@ describe('Code', () => {
 
     const values = Object.values(Code).sort((a, b) => a - b)
     assert.deepEqual(values, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    assert.equal(Object.isFrozen(Code), true)
+    assert.throws(() => {
+      ;(Code as { NotFound: number }).NotFound = 999
+    }, TypeError)
   })
 
   it('validates canonical codes and rejects OK, out-of-range, and non-numbers', () => {

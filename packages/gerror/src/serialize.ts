@@ -6,7 +6,7 @@
  * on detached copies, and explicit diagnostic disclosure (`omit` by default).
  */
 
-import { Code } from './code.ts'
+import { assertCode, Code } from './code.ts'
 import type {
   ErrorCause,
   ErrorDetail,
@@ -225,7 +225,7 @@ function readGErrorFields(err: Error): {
     return { code: Code.Unknown, details: [] }
   }
   const candidate = err as Error & { code: Code; details: readonly ErrorDetail[] }
-  return { code: candidate.code, details: candidate.details }
+  return { code: assertCode(candidate.code), details: candidate.details }
 }
 
 function serializeErrorNode(

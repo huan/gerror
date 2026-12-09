@@ -27,15 +27,6 @@ import {
   validateStandardBase64,
 } from './limits.ts'
 
-const ALLOWED_ROOT_KEYS = new Set([
-  'version',
-  'code',
-  'message',
-  'details',
-  'diagnostics',
-  'cause',
-  'errors',
-])
 const ALLOWED_DETAIL_KEYS = new Set(['typeUrl', 'value'])
 const ALLOWED_DIAGNOSTICS_KEYS = new Set(['name', 'stack', 'originalCode'])
 const ALLOWED_CAUSE_ERROR_KEYS = new Set(['kind', 'error'])
@@ -220,7 +211,6 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
   if (!isPlainRecord(raw)) {
     throw new TypeError('GErrorData must be a plain object')
   }
-  assertAllowedKeys(raw, ALLOWED_ROOT_KEYS, 'GErrorData')
 
   if (raw['version'] !== 1) {
     throw new TypeError(`Unsupported GErrorData version: ${String(raw['version'])}`)

@@ -11,6 +11,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - **Strict `toConnectError()` options validation (`#28`):** Passing `null` or non-object `options` to `toConnectError()` now throws `TypeError`, matching `fromConnectError()` and core serialization options.
+- **Eager Base64 validation (`#24` Row 2):** `new GError(..., { details })` now validates `detail.value` as strict padded RFC 4648 Base64 at construction time.
+- **Read-only `code`, `details`, and frozen `Code` (`#24` Rows 3 & 17):** `err.code` and `err.details` are defined as `{ writable: false, configurable: true }` own properties (class-field overrides on subclasses are allowed but writable; prefer `super(msg, { code, details })`; invalid subclass `code` overrides throw `TypeError` on serialization even under `overflow: 'degrade'`), and `Code` is frozen via `Object.freeze(Code)`.
+- **Forward-compatible `GErrorData` v1 decoding (`#24` Row 9):** Unknown root keys on `version: 1` `GErrorData` are ignored on decode while sub-objects (`ErrorDetail`, `ErrorDiagnostics`, `ErrorCause`) remain strictly checked.
+- **Native `Error` wrapping in `GError.from()` (`#24` Row 10):** Non-aggregate native `Error` instances are wrapped directly via `cause: original` (preserving `instanceof` and throw-site stacks as a live `cause` object, adding 1 node and 1 depth level); static factories (`from`, `fromData`, `fromJSON`, `parse`) return base `GError` instances (`#24` Row 18).
 
 ## [2.1.0-alpha.0] - 2026-11-27
 

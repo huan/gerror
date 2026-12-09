@@ -17,7 +17,7 @@ import type {
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
-import { HARD_CAP_MAX_BYTES } from './limits.ts'
+import { HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance } from './metadata.ts'
 import { normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
@@ -37,18 +37,19 @@ function copyDetails(details: readonly ErrorDetail[] | undefined): readonly Erro
   }
   const copied: ErrorDetail[] = []
   for (const item of details) {
-    if (
-      typeof item !== 'object' ||
-      item === null ||
-      typeof item.typeUrl !== 'string' ||
-      typeof item.value !== 'string'
-    ) {
+    if (typeof item !== 'object' || item === null) {
       throw new TypeError('Each GError detail must have string typeUrl and value')
     }
+    const typeUrl = item.typeUrl
+    const value = item.value
+    if (typeof typeUrl !== 'string' || typeof value !== 'string') {
+      throw new TypeError('Each GError detail must have string typeUrl and value')
+    }
+    validateStandardBase64(value)
     copied.push(
       Object.freeze({
-        typeUrl: item.typeUrl,
-        value: item.value,
+        typeUrl,
+        value,
       }),
     )
   }
@@ -79,16 +80,30 @@ export class GError extends Error {
    * Creates a new `GError` with native `Error` behavior and optional RPC code,
    * `details`, and `cause`.
    *
+   * Follows native `Error` / `InstallErrorCause` semantics: primitive `options`
+   * (such as `null`) are ignored, and `cause` is forwarded only when `options`
+   * is an object or function containing `'cause'`.
+   *
+   * `code` and `details` are defined as `{ writable: false, configurable: true }`
+   * own properties. Class-field overrides (`override readonly code = ...`) are
+   * allowed but writable; prefer `super(msg, { code, details })` to keep them
+   * read-only.
+   *
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
-   *   `options.details` is malformed.
+   *   `options.details` is malformed or has invalid Base64 `value`.
    */
   constructor(message: string, options?: GErrorOptions) {
-    const hasCause = typeof options === 'object' && options !== null && 'cause' in options
+    const hasCause =
+      (typeof options === 'object' || typeof options === 'function') &&
+      options !== null &&
+      'cause' in options
 
     super(message, hasCause ? { cause: options.cause } : undefined)
 
     this.code = options?.code === undefined ? Code.Unknown : assertCode(options.code)
     this.details = copyDetails(options?.details)
+    Object.defineProperty(this, 'code', { writable: false, configurable: true })
+    Object.defineProperty(this, 'details', { writable: false, configurable: true })
     markGErrorInstance(this)
   }
 
@@ -127,10 +142,13 @@ export class GError extends Error {
   /**
    * Normalizes any thrown value into a `GError`.
    *
-   * Existing `GError` instances are returned unchanged. Native `Error`s,
-   * `AggregateError`s, primitives, `null`, `undefined`, and plain objects are
-   * safely wrapped as `Code.Unknown` without inferring RPC codes from
-   * arbitrary `.code` properties.
+   * Existing `GError` instances are returned unchanged. Non-aggregate native
+   * `Error`s are wrapped with `cause: original`—keeping the original `Error`
+   * as a live object (adding 1 node and 1 depth level; getters or mutations
+   * surface at serialization per Decision 10). `AggregateError`s, primitives,
+   * `null`, `undefined`, and plain objects are wrapped as `Code.Unknown` without
+   * inferring RPC codes from arbitrary `.code` properties. Static factories
+   * always return base `GError` instances (not subclass instances).
    */
   static from(value: unknown): GError {
     return normalizeToGError(
@@ -196,6 +214,9 @@ export class GError extends Error {
    *
    * Diagnostics (`name`, `stack`, `originalCode`) are omitted by default
    * unless `options.diagnostics === 'include'`.
+   *
+   * @throws {TypeError} When `this.code` was overridden to an invalid code
+   *   (even under `overflow: 'degrade'`).
    */
   toData(options?: SerializationOptions): GErrorData {
     return serializeGError(this, options)

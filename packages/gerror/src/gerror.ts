@@ -79,10 +79,6 @@ export class GError extends Error {
    * Creates a new `GError` with native `Error` behavior and optional RPC code,
    * `details`, and `cause`.
    *
-   * Follows native `Error` / `InstallErrorCause` semantics: non-object `options`
-   * (such as `null`) are ignored, and `cause` is forwarded only when `options`
-   * is a non-null object containing `'cause'`.
-   *
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
    *   `options.details` is malformed.
    */

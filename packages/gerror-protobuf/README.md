@@ -32,7 +32,7 @@ const wireBytes = toBinary(StatusSchema, status)
 // Decode back to GError
 const decoded = fromStatus(fromBinary(StatusSchema, wireBytes))
 console.log(decoded.code === Code.FailedPrecondition) // true
-console.log(decoded.cause) // Error('Puppet not started')
+console.log(decoded.cause) // GError: Puppet not started (or undefined when cause is redacted)
 ```
 
 ## API

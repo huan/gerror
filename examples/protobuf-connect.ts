@@ -21,7 +21,7 @@ function toBase64 (bytes: Uint8Array): string {
 const errorInfo = create(ErrorInfoSchema, {
   domain: 'wechaty.dev',
   reason: 'PUPPET_NOT_READY',
-  metadata: { puppetId: 'p1' },
+  metadata: { puppetId: 'p1', attempt: '1' },
 })
 
 const original = new GError('Puppet not ready', {
@@ -32,7 +32,6 @@ const original = new GError('Puppet not ready', {
       value: toBase64(toBinary(ErrorInfoSchema, errorInfo)),
     },
   ],
-  cause: { attempt: 1 },
 })
 
 // 1. Protobuf Status binary round trip
@@ -40,7 +39,7 @@ const status = toStatus(original)
 const wireBytes = toBinary(StatusSchema, status)
 const decoded = fromStatus(fromBinary(StatusSchema, wireBytes))
 assert.equal(decoded.code, Code.FailedPrecondition)
-assert.deepEqual(decoded.cause, { attempt: 1 })
+assert.equal(decoded.details.length, 1)
 
 // 2. ConnectRPC ConnectError round trip
 const connectErr = toConnectError(original)

@@ -6,6 +6,7 @@
 - `toStatus()` and `toConnectError()` default to `{ diagnostics: 'omit', cause: 'redact' }`, emitting `{ kind: 'omitted', reason: 'redacted' }` on the wire unless `{ cause: 'include' }` is explicitly passed (`dataToStatus()` is a low-level no-policy converter).
 - `ErrorDiagnostics` (`name`, `stack`, `originalCode`) are omitted recursively across `cause` and `errors` unless `{ diagnostics: 'include' }` is explicitly passed.
 - **Important:** Default diagnostic/cause redaction does not sanitize `message`, `errors[].message` (which follows the same caller-owned rule as `message`), or opaque `details` (nor `value` causes when opted in). Applications must still sanitize or apply `detailPolicy` before crossing trust boundaries.
+- **Non-`GError` inputs at RPC boundaries:** Both `toStatus()` and `toConnectError()` fail closed for non-`GError` (non-`ConnectError`) inputs—mapping them to `Code.Internal` / `'internal error'` (origin-free, zero wire details; `toConnectError()` also attaches the original value locally as `connectError.cause`).
 
 ### Redacting `details` with `detailPolicy`
 

@@ -37,7 +37,7 @@ console.log(decoded.cause) // GError: Puppet not started (or undefined when caus
 
 ## API
 
-- `toStatus(error: unknown, options?: SerializationOptions): Status` (defaults `cause` to `'redact'` and `overflow` to `'degrade'`)
+- `toStatus(error: unknown, options?: SerializationOptions): Status` (defaults `cause` to `'redact'` and `overflow` to `'degrade'`; maps non-`GError` inputs to `Code.Internal` / `'internal error'`)
 - `fromStatus(status: Status): GError`
 - `dataToStatus(data: GErrorData): Status` (low-level, no-policy converter; forwards `data.cause` verbatim)
 - `statusToData(status: Status): GErrorData`

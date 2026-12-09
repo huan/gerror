@@ -44,7 +44,7 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 | `err.toData(opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
 | `GError.stringify(val, opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
 | `err.toJSON()` | `'degrade'` | Degrades to minimal envelope (throws `RangeError` only if `maxBytes` cannot fit even `""`) | `TypeError` / caller error propagates |
-| `toStatus(err, opts?)` | `'degrade'` | Degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
+| `toStatus(err, opts?)` | `'degrade'` | Maps non-`GError` inputs to `Internal` / `'internal error'`; degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
 | `toConnectError(err, opts?)` | `'degrade'` | Degrades via `toStatus()` (maps non-`GError`/non-`ConnectError` inputs to `Internal` / `'internal error'` with local `cause`; relays existing `ConnectError` wire state only, using `onInvalid: 'fallback'` under `'degrade'`; throws `TypeError`/`RangeError` under `{ overflow: 'throw' }`) | `TypeError` / caller error propagates |
 | `dataToStatus(data, opts?)` | strict | Always throws `RangeError` | `TypeError` (version/code/duplicate `ErrorContext`) |
 | `GError.fromData` / `fromJSON` / `parse` | strict | Always throws `RangeError` | `TypeError` (schema/Base64/keys) or `SyntaxError` (`parse`) |

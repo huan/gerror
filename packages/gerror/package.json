@@ -11,7 +11,8 @@
     "./limits": {
       "types": "./dist/limits-export.d.ts",
       "import": "./dist/limits-export.js"
-    }
+    },
+    "./schema/gerror-json.v1.json": "./schema/gerror-json.v1.json"
   },
   "types": "./dist/mod.d.ts",
   "engines": {
@@ -53,6 +54,7 @@
   "homepage": "https://github.com/huan/gerror#readme",
   "files": [
     "dist",
+    "schema",
     "README.md",
     "LICENSE",
     "NOTICE"

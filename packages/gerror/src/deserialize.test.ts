@@ -244,5 +244,11 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     const hop1With = GError.parse(JSON.stringify(originWithDiag))
     const hop2With = GError.parse(JSON.stringify(hop1With.toData({ diagnostics: 'include' })))
     assert.equal(hop2With.diagnostics?.stack, originWithDiag.diagnostics?.stack)
+
+    // Normalized non-Error aggregate members do not emit a synthetic origin stack
+    const normAgg = GError.from(new AggregateError(['offline'], 'agg'))
+    const normAggData = normAgg.toData({ diagnostics: 'include' })
+    assert.equal(normAggData.errors?.[0]?.message, 'offline')
+    assert.equal(normAggData.errors?.[0]?.diagnostics, undefined)
   })
 })

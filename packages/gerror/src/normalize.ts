@@ -233,9 +233,18 @@ export function normalizeToGError<T extends Error> (
           if (typeof member === 'object' && member !== null && activePath.has(member)) {
             aggregateErrors.push(createGError('Unknown error (cyclic cause)', { code: Code.Unknown }))
           } else {
-            aggregateErrors.push(
-              normalizeToGError(member, isGError, createGError, activePath, depth + 1, budget),
+            const normalizedMember = normalizeToGError(
+              member,
+              isGError,
+              createGError,
+              activePath,
+              depth + 1,
+              budget,
             )
+            if (typeof member !== 'object' || member === null) {
+              setGErrorMetadata(normalizedMember, { diagnostics: {} })
+            }
+            aggregateErrors.push(normalizedMember)
           }
         }
       }

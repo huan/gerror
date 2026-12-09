@@ -38,4 +38,4 @@ throw new GError('Missing', { code: Code.NotFound })
 
 ## 4. Runtime & Module System
 
-- **v2 baseline:** Native ESM (`"type": "module"`), Node.js `>=26`, Deno `2.x`, and WinterTC browsers. CommonJS `require()` is no longer shipped.
+- **v2 baseline:** Native ESM (`"type": "module"`), Node.js `>=24`, Deno `2.x`, and WinterTC browsers. CommonJS `require()` is no longer shipped.

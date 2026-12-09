@@ -1,6 +1,9 @@
 name: NPM
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -59,13 +62,51 @@ jobs:
       - name: Examples, Pack, Interop & Browser Tests
         run: npm run test:examples && npm run test:pack && npm run test:interop && npm run test:browser
 
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    name: Publish (Trusted Publishing)
+      - name: Pack workspace tarballs for consumer check
+        run: |
+          head_sha="$(git rev-parse HEAD)"
+          trap 'git checkout -- packages/*/package.json' EXIT
+          mkdir -p dist-tarballs
+          for pkg in gerror gerror-protobuf gerror-connect; do
+            npm pkg set --workspace "$pkg" "gitHead=$head_sha"
+            npm pack --workspace "$pkg" --pack-destination dist-tarballs >/dev/null
+          done
+
+      - name: Upload packed tarballs
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-tarballs
+          path: dist-tarballs/*.tgz
+          retention-days: 1
+
+  pack-consumer:
+    name: Packed Consumer (Node 24.0.0)
     needs: [verify]
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 24.0.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.0.0'
+
+      - name: Download packed tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: workspace-tarballs
+          path: dist-tarballs
+
+      - name: Verify packed tarballs on Node 24.0.0
+        run: bash scripts/verify-tarballs.sh dist-tarballs
+
+  publish:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    name: Publish (Trusted Publishing)
+    needs: [verify, pack-consumer]
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -79,13 +120,13 @@ jobs:
           registry-url: https://registry.npmjs.org/
           cache: npm
 
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+      - name: Download tested tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: workspace-tarballs
+          path: dist-tarballs
 
-      - name: Build packages
-        run: npm run build
-
-      - name: Publish workspace packages
+      - name: Publish workspace tarballs
         shell: bash
         run: |
           for pkg in gerror gerror-protobuf gerror-connect; do
@@ -112,57 +153,17 @@ jobs:
               continue
             fi
 
+            tarball="dist-tarballs/${pkg}-${version}.tgz"
+            if [[ ! -f $tarball ]]; then
+              echo "::error::Missing tested tarball $tarball"
+              exit 1
+            fi
+
             tag=latest
             if [[ ${version%%+*} == *-* ]]; then
               tag=next
             fi
 
-            echo "Publishing $name@$version with tag $tag..."
-            npm publish --workspace "$name" --access public --tag "$tag"
+            echo "Publishing $tarball with tag $tag..."
+            npm publish "$tarball" --access public --tag "$tag"
           done
-
-      - name: Create GitHub Release
-        if: always() && needs.verify.result == 'success'
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version="$(node --input-type=module -e '
-            import { readFileSync } from "node:fs"
-            console.log(JSON.parse(readFileSync("packages/gerror/package.json", "utf8")).version)
-          ')"
-
-          for pkg in gerror gerror-protobuf gerror-connect; do
-            if ! npm view "$pkg@$version" version >/dev/null 2>&1; then
-              echo "::warning::$pkg@$version is not published on npm yet, skipping GitHub Release."
-              exit 0
-            fi
-          done
-
-          tag_name="v${version}"
-          if gh release view "$tag_name" >/dev/null 2>&1; then
-            echo "$tag_name already exists, skipping release creation."
-            exit 0
-          fi
-
-          target=""
-          for pkg in gerror gerror-protobuf gerror-connect; do
-            pkg_head="$(npm view "$pkg@$version" gitHead 2>/dev/null || true)"
-            if [[ -z $pkg_head ]]; then
-              echo "::warning::No gitHead recorded on npm for $pkg@$version, skipping release creation."
-              exit 0
-            fi
-            if [[ -z $target ]]; then
-              target="$pkg_head"
-            elif [[ $pkg_head != "$target" ]]; then
-              echo "::warning::gitHead mismatch across packages ($target vs $pkg_head for $pkg@$version), skipping single lockstep release."
-              exit 0
-            fi
-          done
-
-          prerelease_flag=""
-          if [[ ${version%%+*} == *-* ]]; then
-            prerelease_flag="--prerelease"
-          fi
-          gh release create "$tag_name" --target "$target" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release $tag_name"

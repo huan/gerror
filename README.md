@@ -12,9 +12,9 @@ GError v2 is a universal error architecture bridging native ECMAScript `Error`, 
 
 | Package | Description | Runtime Dependencies | Compatibility |
 |---|---|---|---|
-| [`gerror`](packages/gerror) | Core `GError`, `Code`, `GErrorData`, normalization & bounded serialization | Zero | Node.js `>=26`, Deno `2.x`, Browsers (WinterTC), native ESM |
-| [`gerror-protobuf`](packages/gerror-protobuf) | Bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` adapter using Protobuf-ES v2 & `gerror.v1.ErrorContext` | `gerror`, `@bufbuild/protobuf` | Node.js `>=26`, Deno `2.x`, Browsers |
-| [`gerror-connect`](packages/gerror-connect) | Bidirectional `GError` <-> `ConnectError` adapter for ConnectRPC v2 | `gerror`, `gerror-protobuf`, `@connectrpc/connect`, `@bufbuild/protobuf` | Node.js `>=26`, Deno `2.x`, Browsers |
+| [`gerror`](packages/gerror) | Core `GError`, `Code`, `GErrorData`, normalization & bounded serialization | Zero | Node.js `>=24`, Deno `2.x`, Browsers (WinterTC), native ESM |
+| [`gerror-protobuf`](packages/gerror-protobuf) | Bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` adapter using Protobuf-ES v2 & `gerror.v1.ErrorContext` | `gerror`, `@bufbuild/protobuf` | Node.js `>=24`, Deno `2.x`, Browsers |
+| [`gerror-connect`](packages/gerror-connect) | Bidirectional `GError` <-> `ConnectError` adapter for ConnectRPC v2 | `gerror`, `gerror-protobuf`, `@connectrpc/connect`, `@bufbuild/protobuf` | Node.js `>=24`, Deno `2.x`, Browsers |
 
 ## Installation
 

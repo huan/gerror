@@ -32,3 +32,13 @@ npm run test:browser
 - **Coverage floors:** Lines `>=95%`, branches `>=90%`, functions `>=95%`.
 - **Native ESM & TypeScript:** Use explicit `.ts` relative import extensions (`rewriteRelativeImportExtensions` + `erasableSyntaxOnly`).
 - **Security:** All untrusted decoding (`fromData`, `parse`, `statusToData`, `fromConnectError`) must enforce strict schema/own-key checks, finite numbers, valid Base64, and resource budgets.
+
+## Releasing
+
+Merging a version bump to `main` triggers CI npm Trusted Publishing (`--tag next` for prereleases, `--tag latest` for stable versions). GitHub Releases are created manually after verifying all three packages share the same `gitHead`:
+
+```bash
+V=2.1.0
+for p in gerror gerror-protobuf gerror-connect; do npm view "$p@$V" gitHead; done
+gh release create "v$V" --target "$(npm view "gerror@$V" gitHead)" --title "v$V" --generate-notes # add --prerelease for prereleases
+```

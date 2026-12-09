@@ -556,7 +556,9 @@ describe('gerror-connect', () => {
     await assert.rejects(
       () => degradeClient.relay({}),
       (err: unknown) => {
-        const gerr = fromConnectError(err as ConnectError)
+        assert.ok(err instanceof ConnectError)
+        assert.equal(err.details.length, 0)
+        const gerr = fromConnectError(err)
         assert.equal(gerr.code, Code.Unavailable)
         assert.equal(gerr.message, 'upstream unavailable')
         assert.equal(gerr.message.includes('premature EOF'), false)

@@ -12,12 +12,7 @@ import { type Any, AnySchema, anyUnpack } from '@bufbuild/protobuf/wkt'
 import { type Code as ConnectCode, ConnectError } from '@connectrpc/connect'
 import { Code, GError, type GErrorData, type SerializationOptions } from 'gerror'
 import { DEFAULT_MAX_MESSAGE_BYTES } from 'gerror/limits'
-import {
-  createGErrorRegistry,
-  StatusSchema,
-  statusToData,
-  toStatus,
-} from 'gerror-protobuf'
+import { createGErrorRegistry, StatusSchema, statusToData, toStatus } from 'gerror-protobuf'
 
 type OutgoingDetail = {
   desc: DescMessage
@@ -28,7 +23,7 @@ const defaultRegistry = createGErrorRegistry()
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
-function boundUtf8Message (message: string, maxBytes: number): string {
+function boundUtf8Message(message: string, maxBytes: number): string {
   const bytes = textEncoder.encode(message)
   if (bytes.byteLength <= maxBytes) {
     return message
@@ -40,16 +35,16 @@ function boundUtf8Message (message: string, maxBytes: number): string {
   return `${textDecoder.decode(bytes.subarray(0, end))}…`
 }
 
-function typeNameFromUrl (typeUrl: string): string {
+function typeNameFromUrl(typeUrl: string): string {
   const idx = typeUrl.lastIndexOf('/')
   return idx >= 0 ? typeUrl.slice(idx + 1) : typeUrl
 }
 
-function typeUrlFromName (typeName: string): string {
+function typeUrlFromName(typeName: string): string {
   return typeName.includes('/') ? typeName : `type.googleapis.com/${typeName}`
 }
 
-function isCanonicalCode (code: unknown): code is Code {
+function isCanonicalCode(code: unknown): code is Code {
   return typeof code === 'number' && Number.isInteger(code) && code >= 1 && code <= 16
 }
 
@@ -78,10 +73,7 @@ export interface FromConnectErrorOptions {
  * strict intake with degraded outbound sizing should compose
  * `toConnectError(fromConnectError(upstream), options)`.
  */
-export function toConnectError (
-  error: unknown,
-  options?: ConnectErrorOptions,
-): ConnectError {
+export function toConnectError(error: unknown, options?: ConnectErrorOptions): ConnectError {
   if (options !== undefined && (typeof options !== 'object' || options === null)) {
     throw new TypeError('toConnectError() options must be an object')
   }
@@ -148,10 +140,7 @@ export function toConnectError (
  * Caller-owned property/getter errors and local `error.cause` attachment remain
  * outside the inbound fallback scope.
  */
-export function fromConnectError (
-  error: ConnectError,
-  options?: FromConnectErrorOptions,
-): GError {
+export function fromConnectError(error: ConnectError, options?: FromConnectErrorOptions): GError {
   if (options !== undefined && (typeof options !== 'object' || options === null)) {
     throw new TypeError('fromConnectError() options must be an object')
   }

@@ -38,21 +38,18 @@ interface SerializeContext {
   budgetError?: RangeError
 }
 
-function throwBudgetError (ctx: SerializeContext, message: string): never {
+function throwBudgetError(ctx: SerializeContext, message: string): never {
   const err = new RangeError(message)
   ctx.budgetError = err
   throw err
 }
 
-function isPlainObject (value: object): boolean {
+function isPlainObject(value: object): boolean {
   const proto = Object.getPrototypeOf(value)
   return proto === Object.prototype || proto === null
 }
 
-function serializeDetail (
-  detail: ErrorDetail,
-  ctx: SerializeContext,
-): ErrorDetail | undefined {
+function serializeDetail(detail: ErrorDetail, ctx: SerializeContext): ErrorDetail | undefined {
   const detached: ErrorDetail = {
     typeUrl: detail.typeUrl,
     value: detail.value,
@@ -84,13 +81,12 @@ function serializeDetail (
 
 type JsonConvertResult =
   | { readonly ok: true; readonly value: JsonValue }
-  | { readonly ok: false; readonly reason: Extract<ErrorCause, { readonly kind: 'omitted' }>['reason'] }
+  | {
+      readonly ok: false
+      readonly reason: Extract<ErrorCause, { readonly kind: 'omitted' }>['reason']
+    }
 
-function toJsonValue (
-  raw: unknown,
-  depth: number,
-  ctx: SerializeContext,
-): JsonConvertResult {
+function toJsonValue(raw: unknown, depth: number, ctx: SerializeContext): JsonConvertResult {
   ctx.remainingNodes -= 1
   if (ctx.remainingNodes < 0) {
     return { ok: false, reason: 'size-limit' }
@@ -150,11 +146,7 @@ function toJsonValue (
   }
 }
 
-function serializeCause (
-  rawCause: unknown,
-  depth: number,
-  ctx: SerializeContext,
-): ErrorCause {
+function serializeCause(rawCause: unknown, depth: number, ctx: SerializeContext): ErrorCause {
   if (depth > ctx.policy.maxDepth) {
     return { kind: 'omitted', reason: 'depth-limit' }
   }
@@ -181,7 +173,7 @@ function serializeCause (
   return { kind: 'value', value: converted.value }
 }
 
-function buildDiagnostics (err: Error): ErrorDiagnostics | undefined {
+function buildDiagnostics(err: Error): ErrorDiagnostics | undefined {
   const meta = getGErrorMetadata(err)
   if (meta?.diagnostics !== undefined) {
     const stored = meta.diagnostics
@@ -225,7 +217,7 @@ function buildDiagnostics (err: Error): ErrorDiagnostics | undefined {
   }
 }
 
-function readGErrorFields (err: Error): {
+function readGErrorFields(err: Error): {
   readonly code: Code
   readonly details: readonly ErrorDetail[]
 } {
@@ -236,7 +228,7 @@ function readGErrorFields (err: Error): {
   return { code: candidate.code, details: candidate.details }
 }
 
-function serializeErrorNode (
+function serializeErrorNode(
   err: Error,
   depth: number,
   ctx: SerializeContext,
@@ -271,9 +263,7 @@ function serializeErrorNode (
     }
 
     const diagnostics =
-      !skipDiagnostics && ctx.policy.diagnostics === 'include'
-        ? buildDiagnostics(err)
-        : undefined
+      !skipDiagnostics && ctx.policy.diagnostics === 'include' ? buildDiagnostics(err) : undefined
 
     const meta = getGErrorMetadata(err)
     let cause: ErrorCause | undefined
@@ -323,10 +313,7 @@ function serializeErrorNode (
   }
 }
 
-function buildDegradedGErrorData (
-  error: Error,
-  maxBytes: number,
-): GErrorData {
+function buildDegradedGErrorData(error: Error, maxBytes: number): GErrorData {
   const { code } = readGErrorFields(error)
   const rawMessage = typeof error.message === 'string' ? error.message : ''
   const meta = getGErrorMetadata(error)
@@ -354,10 +341,7 @@ function buildDegradedGErrorData (
  * Serializes a `GError` into a detached, JSON-safe `GErrorData` snapshot
  * enforcing disclosure policy, resource budgets, and Base64/UTF-8 limits.
  */
-export function serializeGError (
-  error: Error,
-  options?: SerializationOptions,
-): GErrorData {
+export function serializeGError(error: Error, options?: SerializationOptions): GErrorData {
   const policy = resolveSerializationPolicy(options)
   const ctx: SerializeContext = {
     policy,

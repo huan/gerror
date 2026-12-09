@@ -34,7 +34,7 @@ export const Code = {
 /**
  * Union of canonical Google RPC failure code numbers (1–16).
  */
-export type Code = typeof Code[keyof typeof Code]
+export type Code = (typeof Code)[keyof typeof Code]
 
 const VALID_CODES: ReadonlySet<number> = new Set(Object.values(Code))
 
@@ -43,7 +43,7 @@ const VALID_CODES: ReadonlySet<number> = new Set(Object.values(Code))
  *
  * Rejects `0` (`OK`), non-integers, non-numbers, and out-of-range integers.
  */
-export function isCode (value: unknown): value is Code {
+export function isCode(value: unknown): value is Code {
   return typeof value === 'number' && VALID_CODES.has(value)
 }
 
@@ -52,7 +52,7 @@ export function isCode (value: unknown): value is Code {
  *
  * @throws {TypeError} When `value` is `0` (`OK`) or not a valid canonical code.
  */
-export function assertCode (value: unknown): Code {
+export function assertCode(value: unknown): Code {
   if (!isCode(value)) {
     throw new TypeError(`Invalid GError code: ${String(value)}`)
   }

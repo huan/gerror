@@ -33,7 +33,7 @@ const textDecoder = new TextDecoder('utf-8', { fatal: false })
  *
  * @throws {RangeError} When even an empty message envelope exceeds `maxBytes`.
  */
-export function fitDegradedMessage (
+export function fitDegradedMessage(
   rawMessage: string,
   buildEnvelope: (message: string) => unknown,
   maxBytes: number,
@@ -87,7 +87,7 @@ export interface ResolvedSerializationPolicy {
 /**
  * Returns the UTF-8 encoded byte length of `value`.
  */
-export function utf8ByteLength (value: string): number {
+export function utf8ByteLength(value: string): number {
   return textEncoder.encode(value).byteLength
 }
 
@@ -95,7 +95,7 @@ export function utf8ByteLength (value: string): number {
  * Truncates `value` so its UTF-8 byte length does not exceed `maxBytes`
  * without splitting multi-byte UTF-8 sequences.
  */
-export function truncateUtf8 (value: string, maxBytes: number): string {
+export function truncateUtf8(value: string, maxBytes: number): string {
   const bytes = textEncoder.encode(value)
   if (bytes.byteLength <= maxBytes) {
     return value
@@ -108,9 +108,13 @@ export function truncateUtf8 (value: string, maxBytes: number): string {
     }
     const leadByte = bytes[lead]!
     const seqLen =
-      (leadByte & 0xe0) === 0xc0 ? 2 :
-      (leadByte & 0xf0) === 0xe0 ? 3 :
-      (leadByte & 0xf8) === 0xf0 ? 4 : 1
+      (leadByte & 0xe0) === 0xc0
+        ? 2
+        : (leadByte & 0xf0) === 0xe0
+          ? 3
+          : (leadByte & 0xf8) === 0xf0
+            ? 4
+            : 1
     if (lead + seqLen > maxBytes) {
       end = lead
     }
@@ -123,7 +127,7 @@ export function truncateUtf8 (value: string, maxBytes: number): string {
  *
  * @throws {TypeError} When `value` is not valid RFC 4648 standard Base64.
  */
-export function validateStandardBase64 (value: string): number {
+export function validateStandardBase64(value: string): number {
   if (value.length % 4 !== 0 || !BASE64_RE.test(value)) {
     throw new TypeError('ErrorDetail.value must be valid RFC 4648 standard Base64')
   }
@@ -137,7 +141,7 @@ export function validateStandardBase64 (value: string): number {
 /**
  * Validates a caller-supplied positive integer limit and clamps it to `hardCap`.
  */
-function resolveLimit (
+function resolveLimit(
   value: number | undefined,
   defaultValue: number,
   hardCap: number,
@@ -165,9 +169,7 @@ export interface ResolvedValidationPolicy {
 /**
  * Resolves and validates `ValidationOptions` into a bounded budget policy.
  */
-export function resolveValidationPolicy (
-  options?: ValidationOptions,
-): ResolvedValidationPolicy {
+export function resolveValidationPolicy(options?: ValidationOptions): ResolvedValidationPolicy {
   if (options === undefined) {
     return {
       maxDepth: DEFAULT_MAX_DEPTH,
@@ -206,7 +208,7 @@ export function resolveValidationPolicy (
 /**
  * Resolves and validates `SerializationOptions` into a bounded policy.
  */
-export function resolveSerializationPolicy (
+export function resolveSerializationPolicy(
   options?: SerializationOptions,
 ): ResolvedSerializationPolicy {
   if (options === undefined) {

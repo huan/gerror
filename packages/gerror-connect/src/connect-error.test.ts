@@ -151,7 +151,7 @@ describe('gerror-connect', () => {
 
     const transport = createRouterTransport(({ service }) => {
       service(testService as never, {
-        async failUnary () {
+        async failUnary() {
           throw toConnectError(
             new GError('unary failed', {
               code: Code.PermissionDenied,
@@ -159,7 +159,7 @@ describe('gerror-connect', () => {
             }),
           )
         },
-        async *streamEvents () {
+        async *streamEvents() {
           // 1. Nonterminal domain GError event (stream continues)
           yield toStatus(new GError('domain warning', { code: Code.FailedPrecondition }))
           // 2. Terminal RPC failure (stream ends)
@@ -270,7 +270,7 @@ describe('gerror-connect', () => {
 
     const hop1Transport = createRouterTransport(({ service }) => {
       service(svc as never, {
-        async failUnknown () {
+        async failUnknown() {
           throw toConnectError(origin)
         },
       })
@@ -281,7 +281,7 @@ describe('gerror-connect', () => {
 
     const hop2Transport = createRouterTransport(({ service }) => {
       service(svc as never, {
-        async failUnknown () {
+        async failUnknown() {
           try {
             await hop1Client.failUnknown({})
           } catch (err) {
@@ -321,7 +321,7 @@ describe('gerror-connect', () => {
     for (const proto of protocols) {
       const router1 = createConnectRouter({ connect: true, grpc: true, grpcWeb: true })
       router1.service(svc as never, {
-        async failUnknown () {
+        async failUnknown() {
           throw toConnectError(origin)
         },
       })
@@ -345,7 +345,7 @@ describe('gerror-connect', () => {
 
       const router2 = createConnectRouter({ connect: true, grpc: true, grpcWeb: true })
       router2.service(svc as never, {
-        async failUnknown () {
+        async failUnknown() {
           try {
             await client1.failUnknown({})
           } catch (err) {
@@ -403,14 +403,24 @@ describe('gerror-connect', () => {
 
     // 1. Option and input validation in both modes
     assert.throws(() => fromConnectError('not-connect' as never), TypeError)
-    assert.throws(() => fromConnectError('not-connect' as never, { onInvalid: 'fallback' }), TypeError)
-    assert.throws(() => fromConnectError(new ConnectError('ok', 2 as ConnectCode), null as never), TypeError)
     assert.throws(
-      () => fromConnectError(new ConnectError('ok', 2 as ConnectCode), { onInvalid: null as never }),
+      () => fromConnectError('not-connect' as never, { onInvalid: 'fallback' }),
       TypeError,
     )
     assert.throws(
-      () => fromConnectError(new ConnectError('ok', 2 as ConnectCode), { onInvalid: 'ignore' as never }),
+      () => fromConnectError(new ConnectError('ok', 2 as ConnectCode), null as never),
+      TypeError,
+    )
+    assert.throws(
+      () =>
+        fromConnectError(new ConnectError('ok', 2 as ConnectCode), { onInvalid: null as never }),
+      TypeError,
+    )
+    assert.throws(
+      () =>
+        fromConnectError(new ConnectError('ok', 2 as ConnectCode), {
+          onInvalid: 'ignore' as never,
+        }),
       TypeError,
     )
 
@@ -429,7 +439,10 @@ describe('gerror-connect', () => {
     )
 
     // 3. Distinguishing test: 1 valid detail + 1 malformed ErrorContext throws in strict, drops ALL details in fallback
-    const mixedInvalid = new ConnectError('partial failure', Code.Unavailable as unknown as ConnectCode)
+    const mixedInvalid = new ConnectError(
+      'partial failure',
+      Code.Unavailable as unknown as ConnectCode,
+    )
     mixedInvalid.details.push({
       type: 'acme.Valid',
       value: new Uint8Array([1, 2, 3]),
@@ -469,13 +482,13 @@ describe('gerror-connect', () => {
     ]) {
       const hostileConnect = new ConnectError('hostile', Code.Internal as unknown as ConnectCode)
       Object.defineProperty(hostileConnect, 'details', {
-        get () {
+        get() {
           throw sentinel
         },
       })
       assert.throws(
         () => fromConnectError(hostileConnect, { onInvalid: 'fallback' }),
-        err => err === sentinel,
+        (err) => err === sentinel,
       )
     }
 
@@ -483,16 +496,19 @@ describe('gerror-connect', () => {
       new TypeError('detail-field TypeError sentinel'),
       new RangeError('detail-field RangeError sentinel'),
     ]) {
-      const hostileDetailConnect = new ConnectError('hostile detail', Code.Internal as unknown as ConnectCode)
+      const hostileDetailConnect = new ConnectError(
+        'hostile detail',
+        Code.Internal as unknown as ConnectCode,
+      )
       hostileDetailConnect.details.push({
-        get type () {
+        get type() {
           throw sentinel
         },
         value: new Uint8Array([1]),
       } as never)
       assert.throws(
         () => fromConnectError(hostileDetailConnect, { onInvalid: 'fallback' }),
-        err => err === sentinel,
+        (err) => err === sentinel,
       )
     }
   })
@@ -520,8 +536,11 @@ describe('gerror-connect', () => {
       svc as never,
       createRouterTransport(({ service }) => {
         service(svc as never, {
-          relay () {
-            const badUpstream = new ConnectError('upstream unavailable', Code.Unavailable as unknown as ConnectCode)
+          relay() {
+            const badUpstream = new ConnectError(
+              'upstream unavailable',
+              Code.Unavailable as unknown as ConnectCode,
+            )
             badUpstream.details.push({
               type: 'acme.Valid',
               value: new Uint8Array([1, 2, 3]),
@@ -541,7 +560,7 @@ describe('gerror-connect', () => {
       svc as never,
       createRouterTransport(({ service }) => {
         service(svc as never, {
-          async relay () {
+          async relay() {
             try {
               await upstreamClient.relay({})
             } catch (err) {
@@ -572,7 +591,7 @@ describe('gerror-connect', () => {
       svc as never,
       createRouterTransport(({ service }) => {
         service(svc as never, {
-          async relay () {
+          async relay() {
             try {
               await upstreamClient.relay({})
             } catch (err) {
@@ -602,12 +621,18 @@ describe('gerror-connect', () => {
     ]) {
       const hostileConnect = new ConnectError('hostile', Code.Internal as unknown as ConnectCode)
       Object.defineProperty(hostileConnect, 'details', {
-        get () {
+        get() {
           throw sentinel
         },
       })
-      assert.throws(() => toConnectError(hostileConnect), err => err === sentinel)
-      assert.throws(() => toConnectError(hostileConnect, { overflow: 'throw' }), err => err === sentinel)
+      assert.throws(
+        () => toConnectError(hostileConnect),
+        (err) => err === sentinel,
+      )
+      assert.throws(
+        () => toConnectError(hostileConnect, { overflow: 'throw' }),
+        (err) => err === sentinel,
+      )
     }
   })
 })

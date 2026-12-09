@@ -67,7 +67,10 @@ describe('GError', () => {
   it('rejects malformed options.details', () => {
     assert.throws(() => new GError('bad', { details: 'not-array' as never }), TypeError)
     assert.throws(() => new GError('bad', { details: [null] as never }), TypeError)
-    assert.throws(() => new GError('bad', { details: [{ typeUrl: 123, value: 'a' }] as never }), TypeError)
+    assert.throws(
+      () => new GError('bad', { details: [{ typeUrl: 123, value: 'a' }] as never }),
+      TypeError,
+    )
   })
 
   it('uses unforgeable private branding in GError.isGError()', () => {

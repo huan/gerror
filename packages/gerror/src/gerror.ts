@@ -28,7 +28,7 @@ import { serializeGError } from './serialize.ts'
  *
  * @throws {TypeError} When `details` is not an array or contains invalid items.
  */
-function copyDetails (details: readonly ErrorDetail[] | undefined): readonly ErrorDetail[] {
+function copyDetails(details: readonly ErrorDetail[] | undefined): readonly ErrorDetail[] {
   if (details === undefined) {
     return Object.freeze([])
   }
@@ -45,10 +45,12 @@ function copyDetails (details: readonly ErrorDetail[] | undefined): readonly Err
     ) {
       throw new TypeError('Each GError detail must have string typeUrl and value')
     }
-    copied.push(Object.freeze({
-      typeUrl: item.typeUrl,
-      value: item.value,
-    }))
+    copied.push(
+      Object.freeze({
+        typeUrl: item.typeUrl,
+        value: item.value,
+      }),
+    )
   }
   return Object.freeze(copied)
 }
@@ -80,21 +82,12 @@ export class GError extends Error {
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
    *   `options.details` is malformed.
    */
-  constructor (message: string, options?: GErrorOptions) {
-    const hasCause =
-      typeof options === 'object' &&
-      options !== null &&
-      'cause' in options
+  constructor(message: string, options?: GErrorOptions) {
+    const hasCause = typeof options === 'object' && options !== null && 'cause' in options
 
-    super(
-      message,
-      hasCause ? { cause: options.cause } : undefined,
-    )
+    super(message, hasCause ? { cause: options.cause } : undefined)
 
-    this.code =
-      options?.code === undefined
-        ? Code.Unknown
-        : assertCode(options.code)
+    this.code = options?.code === undefined ? Code.Unknown : assertCode(options.code)
     this.details = copyDetails(options?.details)
     markGErrorInstance(this)
   }
@@ -103,7 +96,7 @@ export class GError extends Error {
    * Read-only view of aggregate member errors when normalized from an
    * `AggregateError` or deserialized from `GErrorData.errors`.
    */
-  get errors (): readonly Error[] | undefined {
+  get errors(): readonly Error[] | undefined {
     const stored = getGErrorMetadata(this)?.errors
     return stored !== undefined ? Object.freeze([...stored]) : undefined
   }
@@ -112,13 +105,11 @@ export class GError extends Error {
    * Read-only view of original or remote diagnostic metadata (`name`, `stack`,
    * `originalCode`) when captured by `GError.from()` or `GError.fromData()`.
    */
-  get diagnostics (): ErrorDiagnostics | undefined {
+  get diagnostics(): ErrorDiagnostics | undefined {
     const stored = getGErrorMetadata(this)?.diagnostics
     if (
       stored === undefined ||
-      (stored.name === undefined &&
-        stored.stack === undefined &&
-        stored.originalCode === undefined)
+      (stored.name === undefined && stored.stack === undefined && stored.originalCode === undefined)
     ) {
       return undefined
     }
@@ -129,7 +120,7 @@ export class GError extends Error {
    * Returns `true` only for actual `GError` instances (rejects plain objects
    * or other `Error` subclasses spoofing `name: 'GError'`).
    */
-  static isGError (value: unknown): value is GError {
+  static isGError(value: unknown): value is GError {
     return typeof value === 'object' && value !== null && #isGError in value
   }
 
@@ -141,7 +132,7 @@ export class GError extends Error {
    * safely wrapped as `Code.Unknown` without inferring RPC codes from
    * arbitrary `.code` properties.
    */
-  static from (value: unknown): GError {
+  static from(value: unknown): GError {
     return normalizeToGError(
       value,
       GError.isGError,
@@ -158,18 +149,14 @@ export class GError extends Error {
    * @throws {TypeError} On invalid schema, version, `Code`, or Base64.
    * @throws {RangeError} When depth, node, detail, or byte limits are exceeded.
    */
-  static fromData (data: unknown, options?: ValidationOptions): GError {
-    return deserializeGError(
-      data,
-      (message, opts) => new GError(message, opts),
-      options,
-    )
+  static fromData(data: unknown, options?: ValidationOptions): GError {
+    return deserializeGError(data, (message, opts) => new GError(message, opts), options)
   }
 
   /**
    * Alias for `GError.fromData()`.
    */
-  static fromJSON (data: unknown, options?: ValidationOptions): GError {
+  static fromJSON(data: unknown, options?: ValidationOptions): GError {
     return GError.fromData(data, options)
   }
 
@@ -180,12 +167,14 @@ export class GError extends Error {
    * @throws {SyntaxError} When `json` is not valid JSON.
    * @throws {RangeError} When resource budgets are exceeded.
    */
-  static parse (json: string, options?: ValidationOptions): GError {
+  static parse(json: string, options?: ValidationOptions): GError {
     if (typeof json !== 'string') {
       throw new TypeError('GError.parse() requires a JSON string')
     }
     if (json.length > HARD_CAP_MAX_BYTES) {
-      throw new RangeError(`GError.parse() input exceeds maximum size (${HARD_CAP_MAX_BYTES} bytes)`)
+      throw new RangeError(
+        `GError.parse() input exceeds maximum size (${HARD_CAP_MAX_BYTES} bytes)`,
+      )
     }
     return GError.fromData(JSON.parse(json), options)
   }
@@ -194,7 +183,7 @@ export class GError extends Error {
    * Normalizes `value` to a `GError` and serializes it under `options`
    * (defaults to `diagnostics: 'omit'`).
    */
-  static stringify (value: unknown, options?: SerializationOptions): string {
+  static stringify(value: unknown, options?: SerializationOptions): string {
     return JSON.stringify(GError.from(value).toData(options))
   }
 
@@ -204,7 +193,7 @@ export class GError extends Error {
    * Diagnostics (`name`, `stack`, `originalCode`) are omitted by default
    * unless `options.diagnostics === 'include'`.
    */
-  toData (options?: SerializationOptions): GErrorData {
+  toData(options?: SerializationOptions): GErrorData {
     return serializeGError(this, options)
   }
 
@@ -212,7 +201,7 @@ export class GError extends Error {
    * Returns `this.toData({ overflow: 'degrade' })` with the default safe
    * disclosure policy (`diagnostics: 'omit'`).
    */
-  toJSON (): GErrorData {
+  toJSON(): GErrorData {
     return this.toData({ overflow: 'degrade' })
   }
 }

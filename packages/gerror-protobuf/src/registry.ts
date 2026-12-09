@@ -19,7 +19,7 @@ import { file_google_rpc_status } from './generated/google/rpc/status_pb.ts'
  * standard Google RPC detail schemas, `gerror.v1.ErrorContext`, and any
  * caller-supplied schemas for ProtoJSON or `Any` inspection.
  */
-export function createGErrorRegistry (...extraFiles: readonly GenFile[]): Registry {
+export function createGErrorRegistry(...extraFiles: readonly GenFile[]): Registry {
   return createRegistry(
     file_google_rpc_status,
     file_google_rpc_error_details,

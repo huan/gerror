@@ -41,9 +41,7 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
         originalCode: 'ECONNRESET',
       },
       cause: { kind: 'omitted', reason: 'cycle' },
-      errors: [
-        { version: 1, code: Code.NotFound, message: 'missing', details: [] },
-      ],
+      errors: [{ version: 1, code: Code.NotFound, message: 'missing', details: [] }],
     }
 
     const restored = GError.fromData(remoteData)
@@ -70,7 +68,7 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
       cause: { kind: 'value', value: { nested: [1, 2] } },
     }
     const restored = GError.fromData(input)
-    ;((input.cause as { value: { nested: number[] } }).value.nested).push(3)
+    ;(input.cause as { value: { nested: number[] } }).value.nested.push(3)
     assert.deepEqual(restored.cause, { nested: [1, 2] })
   })
 
@@ -89,8 +87,14 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     assert.throws(() => GError.fromData({ ...valid, version: 2 }), TypeError)
     assert.throws(() => GError.fromData({ ...valid, code: 0 }), TypeError)
     assert.throws(() => GError.fromData({ ...valid, extra: true }), TypeError)
-    assert.throws(() => GError.fromData({ ...valid, details: [{ typeUrl: 'a', value: 'bad!' }] }), TypeError)
-    assert.throws(() => GError.fromData({ ...valid, details: [{ typeUrl: 'a', value: 'AQ==' , x: 1 }] }), TypeError)
+    assert.throws(
+      () => GError.fromData({ ...valid, details: [{ typeUrl: 'a', value: 'bad!' }] }),
+      TypeError,
+    )
+    assert.throws(
+      () => GError.fromData({ ...valid, details: [{ typeUrl: 'a', value: 'AQ==', x: 1 }] }),
+      TypeError,
+    )
     assert.throws(
       () => GError.fromData({ ...valid, cause: { kind: 'value', value: Number.NaN } }),
       TypeError,
@@ -121,7 +125,13 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     // Exceed maxDepth (8)
     let deep: GErrorData = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
     for (let i = 0; i < 10; i += 1) {
-      deep = { version: 1, code: Code.Unknown, message: `n${i}`, details: [], cause: { kind: 'error', error: deep } }
+      deep = {
+        version: 1,
+        code: Code.Unknown,
+        message: `n${i}`,
+        details: [],
+        cause: { kind: 'error', error: deep },
+      }
     }
     assert.throws(() => GError.fromData(deep), RangeError)
 
@@ -240,7 +250,9 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     const hop2Absent = GError.parse(JSON.stringify(hop1Absent.toData({ diagnostics: 'include' })))
     assert.equal(hop2Absent.diagnostics, undefined)
 
-    const originWithDiag = new GError('origin', { code: Code.NotFound }).toData({ diagnostics: 'include' })
+    const originWithDiag = new GError('origin', { code: Code.NotFound }).toData({
+      diagnostics: 'include',
+    })
     const hop1With = GError.parse(JSON.stringify(originWithDiag))
     const hop2With = GError.parse(JSON.stringify(hop1With.toData({ diagnostics: 'include' })))
     assert.equal(hop2With.diagnostics?.stack, originWithDiag.diagnostics?.stack)

@@ -234,7 +234,7 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
       typeUrl: 'type.googleapis.com/b',
       value: 'BAU=',
     })
-    ;((snap1.cause as { value: { nested: number[] } }).value.nested).push(99)
+    ;(snap1.cause as { value: { nested: number[] } }).value.nested.push(99)
     const snap2 = source.toData()
     assert.equal(snap2.details.length, 1)
     assert.deepEqual(snap2.cause, { kind: 'value', value: { nested: [1] } })
@@ -353,13 +353,13 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
             throw capturedStringifyRangeError
           },
         }),
-      err => err === capturedStringifyRangeError,
+      (err) => err === capturedStringifyRangeError,
     )
 
     // 8. Throwing user cause getter (RangeError) propagates under overflow: 'degrade'
     const hostileCauseErr = new GError('hostile')
     Object.defineProperty(hostileCauseErr, 'cause', {
-      get () {
+      get() {
         throw new RangeError('getter RangeError')
       },
     })

@@ -55,7 +55,7 @@ interface ValidationBudget {
   readonly maxNodes: number
 }
 
-function isPlainRecord (value: unknown): value is Record<string, unknown> {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
   }
@@ -63,7 +63,7 @@ function isPlainRecord (value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null
 }
 
-function assertAllowedKeys (
+function assertAllowedKeys(
   obj: Record<string, unknown>,
   allowed: ReadonlySet<string>,
   label: string,
@@ -75,14 +75,14 @@ function assertAllowedKeys (
   }
 }
 
-function consumeNode (budget: ValidationBudget): void {
+function consumeNode(budget: ValidationBudget): void {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
     throw new RangeError(`GErrorData exceeds maximum node budget (${budget.maxNodes})`)
   }
 }
 
-function validateDetail (raw: unknown): ErrorDetail {
+function validateDetail(raw: unknown): ErrorDetail {
   if (!isPlainRecord(raw)) {
     throw new TypeError('ErrorDetail must be a plain object')
   }
@@ -103,7 +103,7 @@ function validateDetail (raw: unknown): ErrorDetail {
   return { typeUrl, value }
 }
 
-function validateDiagnostics (raw: unknown): ErrorDiagnostics {
+function validateDiagnostics(raw: unknown): ErrorDiagnostics {
   if (!isPlainRecord(raw)) {
     throw new TypeError('ErrorDiagnostics must be a plain object')
   }
@@ -141,11 +141,7 @@ function validateDiagnostics (raw: unknown): ErrorDiagnostics {
   }
 }
 
-function validateJsonValue (
-  raw: unknown,
-  depth: number,
-  budget: ValidationBudget,
-): JsonValue {
+function validateJsonValue(raw: unknown, depth: number, budget: ValidationBudget): JsonValue {
   consumeNode(budget)
   if (depth > budget.maxDepth) {
     throw new RangeError(`JsonValue exceeds maximum depth (${budget.maxDepth})`)
@@ -183,11 +179,7 @@ function validateJsonValue (
   throw new TypeError('Unsupported value in GErrorData JsonValue')
 }
 
-function validateCause (
-  raw: unknown,
-  depth: number,
-  budget: ValidationBudget,
-): ErrorCause {
+function validateCause(raw: unknown, depth: number, budget: ValidationBudget): ErrorCause {
   if (!isPlainRecord(raw)) {
     throw new TypeError('ErrorCause must be a plain object')
   }
@@ -220,11 +212,7 @@ function validateCause (
   throw new TypeError(`Invalid ErrorCause.kind: ${String(kind)}`)
 }
 
-function validateNode (
-  raw: unknown,
-  depth: number,
-  budget: ValidationBudget,
-): GErrorData {
+function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GErrorData {
   consumeNode(budget)
   if (depth > budget.maxDepth) {
     throw new RangeError(`GErrorData exceeds maximum depth (${budget.maxDepth})`)
@@ -263,14 +251,10 @@ function validateNode (
   }
 
   const diagnostics =
-    raw['diagnostics'] !== undefined
-      ? validateDiagnostics(raw['diagnostics'])
-      : undefined
+    raw['diagnostics'] !== undefined ? validateDiagnostics(raw['diagnostics']) : undefined
 
   const cause =
-    raw['cause'] !== undefined
-      ? validateCause(raw['cause'], depth + 1, budget)
-      : undefined
+    raw['cause'] !== undefined ? validateCause(raw['cause'], depth + 1, budget) : undefined
 
   let errors: GErrorData[] | undefined
   if (raw['errors'] !== undefined) {
@@ -310,10 +294,7 @@ function validateNode (
  * @throws {TypeError} On structural, type, version, `Code`, or Base64 errors.
  * @throws {RangeError} When depth, node, detail, or UTF-8 byte budgets are exceeded.
  */
-export function validateGErrorData (
-  raw: unknown,
-  options?: ValidationOptions,
-): GErrorData {
+export function validateGErrorData(raw: unknown, options?: ValidationOptions): GErrorData {
   const policy = resolveValidationPolicy(options)
   const budget: ValidationBudget = {
     remainingNodes: policy.maxNodes,

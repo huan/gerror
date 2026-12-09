@@ -42,11 +42,16 @@ describe('Chromium browser compatibility', () => {
     <script type="module">
       import { fromBinary, toBinary } from '@bufbuild/protobuf'
       import { Code, GError } from 'gerror'
-      import { fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
+      import { ErrorInfoSchema, fromStatus, packDetail, StatusSchema, toStatus, unpackDetail } from 'gerror-protobuf'
       try {
+        const detail = packDetail(ErrorInfoSchema, {
+          domain: 'wechaty.dev',
+          reason: 'BROWSER_TEST',
+          metadata: { runtime: 'chromium' },
+        })
         const err = new GError('browser failure', {
           code: Code.NotFound,
-          info: { domain: 'wechaty.dev', reason: 'BROWSER_TEST', metadata: { runtime: 'chromium' } },
+          details: [detail],
           cause: { item: 'contact-1' },
         })
         if (!(err instanceof Error) || !(err instanceof GError)) {
@@ -65,7 +70,7 @@ describe('Chromium browser compatibility', () => {
         }
         const status = toStatus(restored)
         const fromProto = fromStatus(fromBinary(StatusSchema, toBinary(StatusSchema, status)))
-        if (fromProto.code !== Code.NotFound || fromProto.info?.reason !== 'BROWSER_TEST' || fromProto.info.metadata.runtime !== 'chromium') {
+        if (fromProto.code !== Code.NotFound || fromProto.info?.reason !== 'BROWSER_TEST' || fromProto.details.length !== 0) {
           throw new Error('protobuf browser round-trip mismatch')
         }
         const normalized = GError.from(new AggregateError([new Error('a')], 'agg'))

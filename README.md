@@ -161,26 +161,25 @@ const err = new GError('Puppet not ready', {
 err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { puppetId: 'p1', attempt: '1' } } (frozen)
 ```
 
-- `domain` and `reason` are non-empty strings; `metadata` (string → string)
-  defaults to `{}`. Limits are UTF-8 bytes (`DEFAULT_MAX_INFO_*` in
-  `gerror/limits`): domain 256, reason 128, 32 metadata entries, key 128,
-  value 1024. Invalid input throws `TypeError` / `RangeError`.
-- `info` round-trips through `toJSON()` / `fromJSON()`, counts toward
-  `maxBytes`, and survives `overflow: 'degrade'` (the message shrinks first).
+- `domain` and `reason` are non-empty strings of up to 256 UTF-8 bytes each.
+  Optional `metadata` accepts up to 32 string entries (128 bytes per key,
+  512 per value). The combined identity fields have a 12 KiB limit.
+- `info` counts toward `maxBytes`. Degradation shortens the message first
+  and retains identity when it fits.
 - On the wire, `toStatus()` / `toConnectError()` send `info` as one
   `google.rpc.ErrorInfo` detail, so Go, Java and other gRPC peers read it
-  natively. `fromStatus()` / `fromConnectError()` lift a lone valid
-  `ErrorInfo` back into `info`; with two or more they stay in `details` and
-  `info` is `undefined`.
+  natively. The receivers lift a lone representable detail. Ambiguous or
+  unrepresentable identities stay in `details` with their original bytes.
 - Identity has one home: passing `info` together with a `google.rpc.ErrorInfo`
   entry in `details` throws `TypeError`.
 
 **Migrating from `ErrorInfo` in `details` (2.1 and earlier).** A lone
 `ErrorInfo` detail without `info` is still accepted. Prefer `info` for new
 code. For stored `GErrorJSON`, run `upgradeJSON()` from `gerror-protobuf`
-before `GError.fromJSON()` to move a lone legacy detail into `info` on every
-node. `errorInfo(err)` is deprecated: it returns `err.info` when set and
-otherwise falls back to the first `ErrorInfo` detail.
+before `GError.fromJSON()` to move a lone representable legacy detail into `info` on each
+node. A 2.1.0 JSON reader accepts the new snapshot but ignores `info`.
+The deprecated `errorInfo(err)` helper returns a protobuf message derived
+from `info`, or reads the first legacy identity detail.
 
 ```ts
 import { GError } from 'gerror'

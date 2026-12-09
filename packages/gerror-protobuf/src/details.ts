@@ -3,9 +3,7 @@
  *
  * Owns RFC 4648 Base64 byte conversion using `Uint8Array` (no Node `Buffer`),
  * `ErrorDetail` <-> `google.protobuf.Any` conversion preserving unknown bytes,
- * bounded `JsonValue` <-> `google.protobuf.Value` conversion, and the single
- * rule for lifting a legacy `google.rpc.ErrorInfo` detail into `GErrorInfo`
- * (shared by `fromStatus()` and `upgradeJSON()`).
+ * and bounded `JsonValue` <-> `google.protobuf.Value` conversion.
  */
 
 import {
@@ -27,11 +25,24 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import { type ErrorDetail, GError, type GErrorInfo, type GErrorJSON, type JsonValue } from 'gerror'
+import {
+  type ErrorDetail,
+  type ErrorInfo as CoreErrorInfo,
+  GError,
+  type GErrorJSON,
+  type JsonValue,
+} from 'gerror'
+import { HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
+
+export function isErrorInfoTypeUrl(typeUrl: string): boolean {
+  const slashIdx = typeUrl.lastIndexOf('/')
+  const typeName = slashIdx >= 0 ? typeUrl.slice(slashIdx + 1) : typeUrl
+  return typeName === ErrorInfoSchema.typeName
+}
 export const GERROR_STACK_DETAIL_TAG = 'gerror.v1.stack'
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -155,23 +166,17 @@ export function unpackDetail<Desc extends DescMessage>(
 }
 
 /**
- * Returns the error's identity as a `google.rpc.ErrorInfo` message, or
- * `undefined` when it has none.
+ * Extracts and unpacks `google.rpc.ErrorInfo` from a `GError` or `GErrorJSON`,
+ * preferring `error.info` when present and falling back to scanning `details`.
  *
- * Reads `error.info` when set; otherwise falls back to unpacking the first
- * `google.rpc.ErrorInfo` entry in `details` (the pre-`info` encoding).
- *
- * @deprecated Read `error.info` instead. On a `GErrorJSON` that may still carry
- *   identity as a detail, call `upgradeJSON()` first. Kept for 2.x.
- * @throws {TypeError} When the fallback finds an `ErrorInfo` detail whose
- *   `value` is not valid Base64.
+ * @deprecated Read `err.info` directly (or call `upgradeJSON()` for legacy `GErrorJSON`).
  */
 export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
   if (error.info !== undefined) {
     return create(ErrorInfoSchema, {
       domain: error.info.domain,
       reason: error.info.reason,
-      metadata: { ...error.info.metadata },
+      ...(error.info.metadata !== undefined ? { metadata: { ...error.info.metadata } } : {}),
     })
   }
   for (const detail of error.details) {
@@ -183,67 +188,98 @@ export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
   return undefined
 }
 
-const ERROR_INFO_TYPE_NAME = ErrorInfoSchema.typeName
-
-function isErrorInfoDetail(detail: { readonly typeUrl: string }): boolean {
-  return detail.typeUrl.slice(detail.typeUrl.lastIndexOf('/') + 1) === ERROR_INFO_TYPE_NAME
-}
-
 /**
- * Maps a decoded `ErrorInfo` to `GErrorInfo` when core accepts it as `info`,
- * or returns `undefined` so the caller keeps the detail verbatim instead of
- * failing a decode that used to succeed. Validation is delegated to the
- * `GError` constructor so core stays the single owner of the `info` rules.
+ * Attempts to decode `google.rpc.ErrorInfo` wire bytes into a canonical core
+ * `ErrorInfo` object. Returns `undefined` if decoding fails, unknown protobuf
+ * fields (`$unknown`) are present, or the value violates core `ErrorInfo`
+ * contracts (non-empty `domain`/`reason`, bounded metadata/UTF-8 sizes).
  */
-function toGErrorInfo(message: ErrorInfo): GErrorInfo | undefined {
+export function tryLiftErrorInfoBytes(bytes: Uint8Array): CoreErrorInfo | undefined {
+  let unpacked: ErrorInfo
   try {
-    return new GError('info', {
-      info: { domain: message.domain, reason: message.reason, metadata: { ...message.metadata } },
-    }).info
+    unpacked = fromBinary(ErrorInfoSchema, bytes)
+  } catch {
+    return undefined
+  }
+  if (unpacked.$unknown !== undefined && unpacked.$unknown.length > 0) {
+    return undefined
+  }
+  const keys = Object.keys(unpacked.metadata)
+  const candidate: CoreErrorInfo = {
+    domain: unpacked.domain,
+    reason: unpacked.reason,
+    ...(keys.length > 0 ? { metadata: { ...unpacked.metadata } } : {}),
+  }
+  try {
+    return new GError('', { info: candidate }).info
   } catch {
     return undefined
   }
 }
 
 /**
- * Lifts identity out of `details`: when exactly one entry is a
- * `google.rpc.ErrorInfo` that decodes and fits core's `info` rules, returns
- * `details` without it plus the mapped `info`. Otherwise (none, two or more,
- * undecodable, or out of bounds) returns `details` unchanged and no `info`,
- * because picking one of several identities would be a guess.
- *
- * Accepts `ErrorDetail` (Base64) or `Any` (bytes) entries via `decode`.
+ * Recursively upgrades legacy `GErrorJSON` snapshots by lifting a lone
+ * `google.rpc.ErrorInfo` detail into `json.info` when `json.info` is absent
+ * and the detail can be represented faithfully without loss. Leaves nodes with
+ * 0, 2+, or unrepresentable `ErrorInfo` details unchanged.
  */
-export function liftErrorInfo<T extends { readonly typeUrl: string }>(
-  details: readonly T[],
-  decode: (detail: T) => ErrorInfo,
-): { readonly details: readonly T[]; readonly info: GErrorInfo | undefined } {
-  const indexes: number[] = []
-  details.forEach((detail, index) => {
-    if (isErrorInfoDetail(detail)) {
-      indexes.push(index)
-    }
-  })
-  if (indexes.length !== 1) {
-    return { details, info: undefined }
-  }
-  const index = indexes[0]!
-  let message: ErrorInfo
-  try {
-    message = decode(details[index]!)
-  } catch {
-    return { details, info: undefined }
-  }
-  const info = toGErrorInfo(message)
-  if (info === undefined) {
-    return { details, info: undefined }
-  }
-  return { details: details.filter((_, i) => i !== index), info }
+export function upgradeJSON(json: GErrorJSON): GErrorJSON {
+  return upgradeNode(json, 0, { remainingNodes: HARD_CAP_MAX_NODES })
 }
 
-/** Unpacks a Base64 `ErrorDetail` known to be an `ErrorInfo`. */
-export function decodeErrorInfoDetail(detail: ErrorDetail): ErrorInfo {
-  return fromBinary(ErrorInfoSchema, base64ToBytes(detail.value))
+function upgradeNode(
+  json: GErrorJSON,
+  depth: number,
+  budget: { remainingNodes: number },
+): GErrorJSON {
+  if (depth > HARD_CAP_MAX_DEPTH || budget.remainingNodes <= 0) {
+    throw new RangeError('upgradeJSON exceeds the GError tree depth or node limit')
+  }
+  budget.remainingNodes -= 1
+  let info = json.info
+  let details = json.details
+
+  if (info === undefined) {
+    const errorInfoIndices: number[] = []
+    for (let i = 0; i < json.details.length; i += 1) {
+      const entry = json.details[i]
+      if (entry !== undefined && isErrorInfoTypeUrl(entry.typeUrl)) {
+        errorInfoIndices.push(i)
+      }
+    }
+    if (errorInfoIndices.length === 1) {
+      const idx = errorInfoIndices[0]!
+      try {
+        const lifted = tryLiftErrorInfoBytes(base64ToBytes(json.details[idx]!.value))
+        if (lifted !== undefined) {
+          info = lifted
+          details = json.details.filter((_, i) => i !== idx)
+        }
+      } catch {
+        // Keep invalid Base64 or unrepresentable detail untouched
+      }
+    }
+  }
+
+  const cause =
+    json.cause?.kind === 'error'
+      ? { kind: 'error' as const, error: upgradeNode(json.cause.error, depth + 1, budget) }
+      : json.cause
+  if (json.errors !== undefined && json.errors.length > budget.remainingNodes) {
+    throw new RangeError('upgradeJSON exceeds the GError tree node limit')
+  }
+  const errors = json.errors?.map((member) => upgradeNode(member, depth + 1, budget))
+
+  return {
+    version: json.version,
+    code: json.code,
+    message: json.message,
+    ...(info !== undefined ? { info } : {}),
+    details,
+    ...(json.diagnostics !== undefined ? { diagnostics: json.diagnostics } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(errors !== undefined ? { errors } : {}),
+  }
 }
 
 /**

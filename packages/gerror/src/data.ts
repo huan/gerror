@@ -31,41 +31,21 @@ export interface ErrorDetail {
 }
 
 /**
+ * Structured machine-readable error identity (`google.rpc.ErrorInfo` equivalent).
+ */
+export interface ErrorInfo {
+  readonly domain: string
+  readonly reason: string
+  readonly metadata?: Readonly<Record<string, string>>
+}
+
+/**
  * Optional diagnostic metadata excluded by default for privacy.
  */
 export interface ErrorDiagnostics {
   readonly name?: string
   readonly stack?: string
   readonly originalCode?: string | number
-}
-
-/**
- * Application identity of an error: the fields of `google.rpc.ErrorInfo`.
- *
- * `code` is the broad class a caller acts on; `reason` (unique within
- * `domain`) is the stable, machine-readable *why*, for example
- * `{ domain: 'wechaty.js.org', reason: 'PAYLOAD_NOT_FOUND' }`. AIP-193
- * recommends `UPPER_SNAKE_CASE` reasons of at most 63 characters; gerror
- * enforces only non-empty strings and the `DEFAULT_MAX_INFO_*` byte limits.
- *
- * At runtime and in `GErrorJSON`, `metadata` is always present (possibly
- * empty), because `google.rpc.ErrorInfo` cannot tell an empty map from an
- * absent one.
- */
-export interface GErrorInfo {
-  readonly domain: string
-  readonly reason: string
-  readonly metadata: Readonly<Record<string, string>>
-}
-
-/**
- * `GErrorInfo` as accepted by `new GError(message, { info })` and in
- * `GErrorJSON` input: `metadata` may be omitted.
- */
-export interface GErrorInfoInit {
-  readonly domain: string
-  readonly reason: string
-  readonly metadata?: Readonly<Record<string, string>>
 }
 
 /**
@@ -89,13 +69,8 @@ export interface GErrorJSON {
   readonly version: 1
   readonly code: Code
   readonly message: string
+  readonly info?: ErrorInfo
   readonly details: readonly ErrorDetail[]
-  /**
-   * The error's identity (`google.rpc.ErrorInfo`), when it has one. It is the
-   * only home of identity: `details` never also holds an `ErrorInfo` detail
-   * alongside it.
-   */
-  readonly info?: GErrorInfo
   readonly diagnostics?: ErrorDiagnostics
   readonly cause?: ErrorCause
   readonly errors?: readonly GErrorJSON[]
@@ -106,12 +81,8 @@ export interface GErrorJSON {
  */
 export interface GErrorOptions extends ErrorOptions {
   readonly code?: Code
+  readonly info?: ErrorInfo
   readonly details?: readonly ErrorDetail[]
-  /**
-   * The error's identity. Must not be combined with a
-   * `google.rpc.ErrorInfo` entry in `details` (a 2.1-style identity).
-   */
-  readonly info?: GErrorInfoInit
   readonly errors?: Iterable<unknown>
 }
 

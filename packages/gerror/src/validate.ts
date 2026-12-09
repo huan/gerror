@@ -2,16 +2,16 @@
  * Strict schema and resource-budget validator for untrusted `GErrorJSON`.
  *
  * Owns structural validation of `GErrorJSON` (`version: 1`), canonical `Code`,
- * `info` identity (via `info.ts`), strict own-key checks, RFC 4648 Base64 detail verification, prototype-pollution
+ * strict own-key checks, RFC 4648 Base64 detail verification, prototype-pollution
  * guards, and bounded depth/node/UTF-8 byte budgets.
  */
 
 import { assertCode } from './code.ts'
-import { assertSingleIdentity, cloneInfo, snapshotInfo } from './info.ts'
 import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
+  ErrorInfo,
   GErrorJSON,
   JsonValue,
   ValidationOptions,
@@ -20,6 +20,12 @@ import {
   DEFAULT_MAX_DETAIL_BYTES,
   DEFAULT_MAX_DETAILS,
   DEFAULT_MAX_ERRORS,
+  DEFAULT_MAX_INFO_BYTES,
+  DEFAULT_MAX_INFO_DOMAIN_BYTES,
+  DEFAULT_MAX_INFO_METADATA_ENTRIES,
+  DEFAULT_MAX_INFO_METADATA_KEY_BYTES,
+  DEFAULT_MAX_INFO_METADATA_VALUE_BYTES,
+  DEFAULT_MAX_INFO_REASON_BYTES,
   DEFAULT_MAX_MESSAGE_BYTES,
   DEFAULT_MAX_STACK_BYTES,
   DEFAULT_MAX_TYPE_URL_BYTES,
@@ -28,7 +34,9 @@ import {
   validateStandardBase64,
 } from './limits.ts'
 
+const ERROR_INFO_TYPE_NAME = 'google.rpc.ErrorInfo'
 const ALLOWED_DETAIL_KEYS = new Set(['typeUrl', 'value'])
+const ALLOWED_INFO_KEYS = new Set(['domain', 'reason', 'metadata'])
 const ALLOWED_DIAGNOSTICS_KEYS = new Set(['name', 'stack', 'originalCode'])
 const ALLOWED_CAUSE_ERROR_KEYS = new Set(['kind', 'error'])
 const ALLOWED_CAUSE_VALUE_KEYS = new Set(['kind', 'value'])
@@ -138,6 +146,108 @@ function validateDetail(raw: unknown, foreignRealmRecords: boolean): ErrorDetail
     throw new RangeError(`ErrorDetail decoded value exceeds ${DEFAULT_MAX_DETAIL_BYTES} bytes`)
   }
   return { typeUrl, value }
+}
+
+export function validateErrorInfo(
+  raw: unknown,
+  foreignRealmRecords = false,
+  freeze = false,
+): ErrorInfo {
+  if (!isPlainRecord(raw, foreignRealmRecords)) {
+    throw new TypeError('ErrorInfo must be a plain object')
+  }
+  assertAllowedKeys(raw, ALLOWED_INFO_KEYS, 'ErrorInfo')
+
+  const domain = readOwnProperty(raw, 'domain', foreignRealmRecords)
+  const reason = readOwnProperty(raw, 'reason', foreignRealmRecords)
+  if (typeof domain !== 'string' || typeof reason !== 'string') {
+    throw new TypeError('ErrorInfo requires string domain and reason')
+  }
+  if (domain.length === 0 || reason.length === 0) {
+    throw new TypeError('ErrorInfo requires non-empty domain and reason')
+  }
+  const domainBytes = utf8ByteLength(domain)
+  if (domainBytes > DEFAULT_MAX_INFO_DOMAIN_BYTES) {
+    throw new RangeError(`ErrorInfo.domain exceeds ${DEFAULT_MAX_INFO_DOMAIN_BYTES} UTF-8 bytes`)
+  }
+  const reasonBytes = utf8ByteLength(reason)
+  if (reasonBytes > DEFAULT_MAX_INFO_REASON_BYTES) {
+    throw new RangeError(`ErrorInfo.reason exceeds ${DEFAULT_MAX_INFO_REASON_BYTES} UTF-8 bytes`)
+  }
+  let totalInfoBytes = domainBytes + reasonBytes
+
+  const rawMetadata = readOwnProperty(raw, 'metadata', foreignRealmRecords)
+  let metadata: Record<string, string> | undefined
+  if (rawMetadata !== undefined) {
+    if (!isPlainRecord(rawMetadata, foreignRealmRecords)) {
+      throw new TypeError('ErrorInfo.metadata must be a plain object')
+    }
+    const keys = Object.keys(rawMetadata)
+    if (keys.length > DEFAULT_MAX_INFO_METADATA_ENTRIES) {
+      throw new RangeError(
+        `ErrorInfo.metadata exceeds maximum entries (${DEFAULT_MAX_INFO_METADATA_ENTRIES})`,
+      )
+    }
+    metadata = {}
+    for (const key of keys) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        throw new TypeError(`Disallowed key "${key}" in ErrorInfo.metadata`)
+      }
+      const keyBytes = utf8ByteLength(key)
+      if (keyBytes > DEFAULT_MAX_INFO_METADATA_KEY_BYTES) {
+        throw new RangeError(
+          `ErrorInfo.metadata key exceeds ${DEFAULT_MAX_INFO_METADATA_KEY_BYTES} UTF-8 bytes`,
+        )
+      }
+      const val = readOwnProperty(rawMetadata, key, foreignRealmRecords)
+      if (typeof val !== 'string') {
+        throw new TypeError(`ErrorInfo.metadata["${key}"] must be a string`)
+      }
+      const valBytes = utf8ByteLength(val)
+      if (valBytes > DEFAULT_MAX_INFO_METADATA_VALUE_BYTES) {
+        throw new RangeError(
+          `ErrorInfo.metadata["${key}"] exceeds ${DEFAULT_MAX_INFO_METADATA_VALUE_BYTES} UTF-8 bytes`,
+        )
+      }
+      totalInfoBytes += keyBytes + valBytes
+      if (totalInfoBytes > DEFAULT_MAX_INFO_BYTES) {
+        throw new RangeError(`ErrorInfo exceeds ${DEFAULT_MAX_INFO_BYTES} UTF-8 bytes`)
+      }
+      metadata[key] = val
+    }
+    if (freeze) {
+      Object.freeze(metadata)
+    }
+  }
+
+  const normalized: ErrorInfo = {
+    domain,
+    reason,
+    ...(metadata !== undefined ? { metadata } : {}),
+  }
+  return freeze ? Object.freeze(normalized) : normalized
+}
+
+export function isErrorInfoTypeUrl(typeUrl: string): boolean {
+  const slashIdx = typeUrl.lastIndexOf('/')
+  const typeName = slashIdx >= 0 ? typeUrl.slice(slashIdx + 1) : typeUrl
+  return typeName === ERROR_INFO_TYPE_NAME
+}
+
+export function assertNoErrorInfoConflict(
+  info: ErrorInfo | undefined,
+  details: readonly ErrorDetail[],
+): void {
+  if (info === undefined) {
+    return
+  }
+  for (const detail of details) {
+    if (isErrorInfoTypeUrl(detail.typeUrl)) {
+      throw new TypeError(
+        'Cannot specify both GError.info and a google.rpc.ErrorInfo entry in details',
+      )
+    }
+  }
 }
 
 function validateDiagnostics(raw: unknown, foreignRealmRecords: boolean): ErrorDiagnostics {
@@ -335,10 +445,8 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
 
     const rawInfo = readOwnProperty(raw, 'info', budget.foreignRealmRecords)
     const info =
-      rawInfo !== undefined
-        ? cloneInfo(snapshotInfo(rawInfo, 'GErrorJSON.info', budget.foreignRealmRecords))
-        : undefined
-    assertSingleIdentity(info, details, 'GErrorJSON')
+      rawInfo !== undefined ? validateErrorInfo(rawInfo, budget.foreignRealmRecords) : undefined
+    assertNoErrorInfoConflict(info, details)
 
     const rawDiagnostics = readOwnProperty(raw, 'diagnostics', budget.foreignRealmRecords)
     const diagnostics =
@@ -376,8 +484,8 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
       version: 1,
       code,
       message,
-      details,
       ...(info !== undefined ? { info } : {}),
+      details,
       ...(diagnostics !== undefined ? { diagnostics } : {}),
       ...(cause !== undefined ? { cause } : {}),
       ...(errors !== undefined ? { errors } : {}),

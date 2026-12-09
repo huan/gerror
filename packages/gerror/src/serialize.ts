@@ -4,12 +4,6 @@
  * Owns recursive `toData()` conversion with active-path `WeakSet` cycle
  * detection, shared node budgets, UTF-8 byte limits, `detailPolicy` execution
  * on detached copies, and explicit diagnostic disclosure (`omit` by default).
- *
- * `info` (identity) is emitted with each node and counts toward `maxBytes`.
- * Under `overflow: 'degrade'` the envelope keeps `code` and `info` and shortens
- * the message first, because `info` is small and is what callers branch on;
- * `info` is dropped only when even an empty-message envelope with it exceeds
- * `maxBytes`.
  */
 
 import { assertCode, Code } from './code.ts'
@@ -17,7 +11,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
-  GErrorInfo,
+  ErrorInfo,
   GErrorJSON,
   JsonValue,
   SerializationOptions,
@@ -36,9 +30,9 @@ import {
   utf8ByteLength,
   validateStandardBase64,
 } from './limits.ts'
-import { cloneInfo } from './info.ts'
 import { getGErrorMetadata, isBrandedGError } from './metadata.ts'
 import { isNativeError } from './normalize.ts'
+import { assertNoErrorInfoConflict, validateErrorInfo } from './validate.ts'
 
 interface SerializeContext {
   readonly policy: ResolvedSerializationPolicy
@@ -229,21 +223,19 @@ function buildDiagnostics(err: Error): ErrorDiagnostics | undefined {
 function readGErrorFields(err: Error): {
   readonly code: Code
   readonly details: readonly ErrorDetail[]
-  readonly info: GErrorInfo | undefined
+  readonly info?: ErrorInfo
 } {
   if (!isBrandedGError(err)) {
-    return { code: Code.Unknown, details: [], info: undefined }
+    return { code: Code.Unknown, details: [] }
   }
   const candidate = err as Error & {
     code: Code
     details: readonly ErrorDetail[]
-    info: GErrorInfo | undefined
+    info?: ErrorInfo
   }
-  return {
-    code: assertCode(candidate.code),
-    details: candidate.details,
-    info: candidate.info !== undefined ? cloneInfo(candidate.info) : undefined,
-  }
+  const info = candidate.info !== undefined ? validateErrorInfo(candidate.info, false) : undefined
+  assertNoErrorInfoConflict(info, candidate.details)
+  return { code: assertCode(candidate.code), details: candidate.details, info }
 }
 
 function hasCauseForRedaction(error: Error): boolean {
@@ -291,6 +283,7 @@ function serializeErrorNode(
         details.push(serialized)
       }
     }
+    assertNoErrorInfoConflict(info, details)
 
     const diagnostics =
       !skipDiagnostics && ctx.policy.diagnostics === 'include' ? buildDiagnostics(err) : undefined
@@ -337,8 +330,8 @@ function serializeErrorNode(
       version: 1,
       code,
       message: rawMessage,
-      details,
       ...(info !== undefined ? { info } : {}),
+      details,
       ...(diagnostics !== undefined ? { diagnostics } : {}),
       ...(cause !== undefined ? { cause } : {}),
       ...(errors !== undefined ? { errors } : {}),
@@ -368,29 +361,25 @@ function buildDegradedGErrorJSON(
     cause = { kind: 'omitted', reason: 'size-limit' }
   }
 
-  const makeEnvelope =
-    (withInfo: boolean) =>
-    (message: string): GErrorJSON => ({
-      version: 1,
-      code,
-      message,
-      details: [],
-      ...(withInfo && info !== undefined ? { info } : {}),
-      ...(cause !== undefined ? { cause } : {}),
-    })
+  const makeEnvelope = (message: string, includeInfo = true): GErrorJSON => ({
+    version: 1,
+    code,
+    message,
+    ...(includeInfo && info !== undefined ? { info } : {}),
+    details: [],
+    ...(cause !== undefined ? { cause } : {}),
+  })
 
-  // Keep identity when it fits: it is what callers branch on.
-  if (info !== undefined) {
-    try {
-      return makeEnvelope(true)(fitDegradedMessage(rawMessage, makeEnvelope(true), maxBytes))
-    } catch (err) {
-      if (!(err instanceof RangeError)) {
-        throw err
-      }
+  try {
+    const message = fitDegradedMessage(rawMessage, (m) => makeEnvelope(m, true), maxBytes)
+    return makeEnvelope(message, true)
+  } catch (err) {
+    if (info === undefined) {
+      throw err
     }
+    const message = fitDegradedMessage(rawMessage, (m) => makeEnvelope(m, false), maxBytes)
+    return makeEnvelope(message, false)
   }
-  const message = fitDegradedMessage(rawMessage, makeEnvelope(false), maxBytes)
-  return makeEnvelope(false)(message)
 }
 
 /**

@@ -26,6 +26,7 @@ Native Error ──(GError.from)──▶ GError (runtime) ◀──(toJSON / fr
    |---|---|---|
    | `code` | `google.rpc.Status.code` | Canonical `1..16`; incoming `0` (`OK`) throws `TypeError`, unknown nonzero maps to `Code.Unknown` + `original_rpc_code`. |
    | `message` | `google.rpc.Status.message` | UTF-8 capped (`8192` bytes). |
+   | `info` | `google.rpc.ErrorInfo` in `Status.details[]` | A lone representable identity is lifted into core on decode. |
    | `details[]` | `google.rpc.Status.details[]` (`google.protobuf.Any`) | Standard `google.rpc.*` details and opaque third-party `Any` bytes pass through untouched. |
    | `diagnostics.stack` | `google.rpc.DebugInfo` (`detail: "gerror.v1.stack"`) | Reuses Google's standard `DebugInfo` (at most one tagged entry per node). |
    | `diagnostics.name` | `ErrorContext.name` | Omitted unless `{ diagnostics: 'include' }`. |

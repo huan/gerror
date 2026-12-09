@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { create, fromBinary, fromJson, toBinary, toJson } from '@bufbuild/protobuf'
 import { AnySchema, anyPack } from '@bufbuild/protobuf/wkt'
 import { Code, GError, type GErrorJSON } from 'gerror'
+import { HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
 
 import {
   createGErrorRegistry,
@@ -20,6 +21,7 @@ import {
   RetryInfoSchema,
   StatusSchema,
   toStatus,
+  upgradeJSON,
   unpackDetail,
 } from './mod.ts'
 
@@ -80,7 +82,6 @@ describe('gerror-protobuf', () => {
 
     const gerr = fromStatus(status)
     assert.equal(gerr.code, Code.FailedPrecondition)
-    // A lone ErrorInfo is identity: lifted into info, the rest stay in order.
     assert.deepEqual(gerr.info, {
       domain: 'wechaty.dev',
       reason: 'PUPPET_NOT_READY',
@@ -93,8 +94,9 @@ describe('gerror-protobuf', () => {
     const finalStatus = fromBinary(StatusSchema, roundTrippedBytes)
 
     assert.equal(finalStatus.details.length, 4)
-    assert.equal(finalStatus.details[3]?.typeUrl, 'type.googleapis.com/acme.v1.OpaqueDetail')
-    assert.deepEqual(finalStatus.details[3]?.value, unknownBytes)
+    assert.equal(finalStatus.details[2]?.typeUrl, 'type.googleapis.com/acme.v1.OpaqueDetail')
+    assert.deepEqual(finalStatus.details[2]?.value, unknownBytes)
+    assert.equal(finalStatus.details[3]?.typeUrl, 'type.googleapis.com/google.rpc.ErrorInfo')
   })
 
   it('round-trips nested error causes, JsonValue causes, omitted causes, aggregates, and diagnostics', () => {
@@ -614,8 +616,12 @@ describe('gerror-protobuf', () => {
         { overflow: 'throw' },
       ),
     )
+    assert.deepEqual(hugeRedacted.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
     assert.equal(hugeRedacted.details.length, 0)
-    assert.equal(hugeRedacted.info?.reason, 'PUPPET_NOT_READY')
     assert.deepEqual(hugeRedacted.toJSON().cause, { kind: 'omitted', reason: 'redacted' })
 
     // Degraded minimal envelope (oversized message + cause) still reports reason: 'redacted'
@@ -734,5 +740,376 @@ describe('gerror-protobuf', () => {
       override code = 0 as never
     }
     assert.throws(() => toStatus(new BadCodeFieldSubclass('x')), TypeError)
+  })
+
+  it('preserves identity alongside 32 ordinary details, stack and context', () => {
+    const info = { domain: 'example.org', reason: 'FULL' }
+    const detail = { typeUrl: 'type.googleapis.com/example.Custom', value: 'AQ==' }
+    const err = new GError('full', {
+      info,
+      details: Array.from({ length: 32 }, () => detail),
+      cause: new GError('inner'),
+    })
+    const status = toStatus(err, { cause: 'include', diagnostics: 'include' })
+    assert.equal(status.details.length, 35)
+    const restored = fromStatus(status)
+    assert.deepEqual(restored.info, info)
+    assert.deepEqual(restored.details, err.details)
+  })
+
+  it('bounds legacy migration across causes and aggregate siblings', () => {
+    const leaf: GErrorJSON = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
+    let tree = leaf
+    for (let depth = 0; depth < HARD_CAP_MAX_DEPTH; depth += 1) {
+      tree = { ...leaf, cause: { kind: 'error', error: tree } }
+    }
+    assert.deepEqual(upgradeJSON(tree), tree)
+    assert.throws(() => upgradeJSON({ ...leaf, cause: { kind: 'error', error: tree } }), RangeError)
+
+    const group = { ...leaf, errors: Array<GErrorJSON>(31).fill(leaf) }
+    const groups = Array<GErrorJSON>(HARD_CAP_MAX_NODES / 32 - 1).fill(group)
+    const full = { ...leaf, errors: [...groups, { ...leaf, errors: group.errors.slice(1) }] }
+    assert.deepEqual(upgradeJSON(full), full)
+    assert.throws(() => upgradeJSON({ ...full, errors: [...groups, group] }), RangeError)
+  })
+
+  it('round-trips err.info, preserves 2+ legacy ErrorInfo details, and supports upgradeJSON() & deprecated errorInfo()', () => {
+    const withInfo = new GError('rate limited', {
+      code: Code.ResourceExhausted,
+      info: {
+        domain: 'wechaty.dev',
+        reason: 'RATE_LIMITED',
+        metadata: { retryAfter: '5s' },
+      },
+    })
+
+    // Deprecated errorInfo() returns err.info when present
+    assert.equal(errorInfo(withInfo)?.domain, 'wechaty.dev')
+    assert.equal(errorInfo(withInfo)?.reason, 'RATE_LIMITED')
+    assert.deepEqual(errorInfo(withInfo)?.metadata, { retryAfter: '5s' })
+
+    const status = toStatus(withInfo)
+    const restored = fromStatus(status)
+    assert.deepEqual(restored.info, withInfo.info)
+    assert.equal(restored.details.length, 0)
+
+    // Two legacy ErrorInfo details stay in details[] with info === undefined
+    const firstLegacy = packDetail(ErrorInfoSchema, {
+      domain: 'wechaty.dev',
+      reason: 'REASON_ONE',
+    })
+    const secondLegacy = packDetail(ErrorInfoSchema, {
+      domain: 'wechaty.dev',
+      reason: 'REASON_TWO',
+    })
+    const twoLegacyStatus = toStatus(
+      new GError('multi-reason', {
+        code: Code.FailedPrecondition,
+        details: [firstLegacy, secondLegacy],
+      }),
+    )
+    const restoredMulti = fromStatus(twoLegacyStatus)
+    assert.equal(restoredMulti.info, undefined)
+    assert.equal(restoredMulti.details.length, 2)
+    assert.equal(errorInfo(restoredMulti)?.reason, 'REASON_ONE')
+
+    // upgradeJSON() lifts lone ErrorInfo recursively and leaves 2+ untouched
+    const legacySnapshot: GErrorJSON = {
+      version: 1,
+      code: Code.FailedPrecondition,
+      message: 'outer',
+      details: [firstLegacy],
+      cause: {
+        kind: 'error',
+        error: {
+          version: 1,
+          code: Code.InvalidArgument,
+          message: 'inner-two',
+          details: [firstLegacy, secondLegacy],
+        },
+      },
+      errors: [
+        {
+          version: 1,
+          code: Code.NotFound,
+          message: 'member-one',
+          details: [secondLegacy],
+        },
+      ],
+    }
+    const upgraded = upgradeJSON(legacySnapshot)
+    assert.deepEqual(upgraded.info, { domain: 'wechaty.dev', reason: 'REASON_ONE' })
+    assert.equal(upgraded.details.length, 0)
+    assert.equal(upgraded.cause?.kind === 'error' ? upgraded.cause.error.info : 'wrong', undefined)
+    assert.equal(upgraded.cause?.kind === 'error' ? upgraded.cause.error.details.length : -1, 2)
+    assert.deepEqual(upgraded.errors?.[0]?.info, {
+      domain: 'wechaty.dev',
+      reason: 'REASON_TWO',
+    })
+    assert.equal(upgraded.errors?.[0]?.details.length, 0)
+
+    // 17-entry metadata identity round-trips cleanly through Status under default bounds
+    const seventeenMeta: Record<string, string> = {}
+    for (let i = 0; i < 17; i += 1) {
+      seventeenMeta[`k${i}`] = 'v'.repeat(500)
+    }
+    const seventeenErr = new GError('seventeen', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'SEVENTEEN_ENTRIES', metadata: seventeenMeta },
+    })
+    const seventeenRestored = fromStatus(toStatus(seventeenErr))
+    assert.deepEqual(seventeenRestored.info, seventeenErr.info)
+
+    // Unrepresentable legacy ErrorInfo details stay opaque in details[] across fromStatus/toStatus and upgradeJSON
+    const thirtyThreeMeta: Record<string, string> = {}
+    for (let i = 0; i < 33; i += 1) {
+      thirtyThreeMeta[`k${i}`] = 'v'
+    }
+    const overEntriesAny = anyPack(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, {
+        domain: 'wechaty.dev',
+        reason: 'TOO_MANY_KEYS',
+        metadata: thirtyThreeMeta,
+      }),
+    )
+    const overEntriesStatus = create(StatusSchema, {
+      code: Code.FailedPrecondition,
+      message: '33-keys',
+      details: [overEntriesAny],
+    })
+    const decodedOverEntries = fromStatus(overEntriesStatus)
+    assert.equal(decodedOverEntries.info, undefined)
+    assert.equal(decodedOverEntries.details.length, 1)
+    assert.deepEqual(toStatus(decodedOverEntries).details[0]?.value, overEntriesAny.value)
+
+    const baseInfoBytes = toBinary(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, {
+        domain: 'wechaty.dev',
+        reason: 'HAS_UNKNOWN',
+      }),
+    )
+    const unknownFieldAny = create(AnySchema, {
+      typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+      value: new Uint8Array([...baseInfoBytes, 0x98, 0x06, 0x01]), // field 99, wire type 0, value 1
+    })
+    const decodedUnknownField = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'unknown-field',
+        details: [unknownFieldAny],
+      }),
+    )
+    assert.equal(decodedUnknownField.info, undefined)
+    assert.equal(decodedUnknownField.details.length, 1)
+    assert.deepEqual(toStatus(decodedUnknownField).details[0]?.value, unknownFieldAny.value)
+
+    const truncatedAny = create(AnySchema, {
+      typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+      value: new Uint8Array([0x0a, 0x7f]), // truncated length-delimited field
+    })
+    const decodedTruncated = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'truncated',
+        details: [truncatedAny],
+      }),
+    )
+    assert.equal(decodedTruncated.info, undefined)
+    assert.equal(decodedTruncated.details.length, 1)
+
+    const emptyReasonAny = anyPack(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: '' }),
+    )
+    const decodedEmptyReason = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'empty-reason',
+        details: [emptyReasonAny],
+      }),
+    )
+    assert.equal(decodedEmptyReason.info, undefined)
+    assert.equal(decodedEmptyReason.details.length, 1)
+
+    // upgradeJSON() leaves all 4 unrepresentable legacy details untouched
+    for (const opaqueDetail of [
+      decodedOverEntries.details[0]!,
+      decodedUnknownField.details[0]!,
+      decodedTruncated.details[0]!,
+      decodedEmptyReason.details[0]!,
+    ]) {
+      const snap: GErrorJSON = {
+        version: 1,
+        code: Code.FailedPrecondition,
+        message: 'unupgradable',
+        details: [opaqueDetail],
+      }
+      const res = upgradeJSON(snap)
+      assert.equal(res.info, undefined)
+      assert.deepEqual(res.details, [opaqueDetail])
+    }
+
+    // Relay detailPolicy on lifted ErrorInfo: deny, replace, and throw
+    const legacyRelayStatus = create(StatusSchema, {
+      code: Code.FailedPrecondition,
+      message: 'relay',
+      details: [
+        anyPack(
+          ErrorInfoSchema,
+          create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'RELAY_SECRET' }),
+        ),
+      ],
+    })
+    const relayedGerr = fromStatus(legacyRelayStatus)
+    const deniedStatus = toStatus(relayedGerr, { detailPolicy: () => undefined })
+    assert.equal(deniedStatus.details.length, 0)
+    assert.equal(fromStatus(deniedStatus).info, undefined)
+
+    const replacedStatus = toStatus(relayedGerr, {
+      detailPolicy: () => ({ typeUrl: 'type.googleapis.com/acme.v1.Redacted', value: 'AQ==' }),
+    })
+    assert.equal(replacedStatus.details.length, 1)
+    assert.equal(replacedStatus.details[0]?.typeUrl, 'type.googleapis.com/acme.v1.Redacted')
+
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          detailPolicy: () => {
+            throw new SyntaxError('policy boom')
+          },
+        }),
+      SyntaxError,
+    )
+
+    // Degraded retry does not reintroduce info removed by detailPolicy
+    const wireHeavyDenied = new GError('wire-heavy-denied', {
+      code: Code.Internal,
+      info: { domain: 'wechaty.dev', reason: 'SECRET_IDENTITY' },
+      cause: Array.from({ length: 1018 }, () => 'a'.repeat(1025)),
+    })
+    const degradedDenied = fromStatus(
+      toStatus(wireHeavyDenied, {
+        maxNodes: 1024,
+        maxBytes: 1_048_576,
+        cause: 'include',
+        detailPolicy: () => undefined,
+      }),
+    )
+    assert.equal(degradedDenied.info, undefined)
+    assert.equal(degradedDenied.details.length, 0)
+
+    // Replacement exceeding DEFAULT_MAX_DETAIL_BYTES, DEFAULT_MAX_TYPE_URL_BYTES, or maxBytes
+    const oversizedDetailValue = Buffer.alloc(16_385, 1).toString('base64')
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Huge',
+            value: oversizedDetailValue,
+          }),
+        }),
+      RangeError,
+    )
+    const degradedOversizedReplace = fromStatus(
+      toStatus(relayedGerr, {
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/acme.v1.Huge',
+          value: oversizedDetailValue,
+        }),
+      }),
+    )
+    assert.equal(degradedOversizedReplace.info, undefined)
+
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: `type.googleapis.com/${'a'.repeat(500)}`,
+            value: 'AQ==',
+          }),
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          overflow: 'throw',
+          maxBytes: 256,
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Big',
+            value: Buffer.alloc(200, 1).toString('base64'),
+          }),
+        }),
+      RangeError,
+    )
+    const degradedOverMaxBytes = fromStatus(
+      toStatus(relayedGerr, {
+        maxBytes: 256,
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/acme.v1.Big',
+          value: Buffer.alloc(200, 1).toString('base64'),
+        }),
+      }),
+    )
+    assert.equal(degradedOverMaxBytes.info, undefined)
+
+    // Nested cause & errors info also respect detailPolicy in toStatus()
+    const nestedInfoErr = new GError('outer', {
+      code: Code.Internal,
+      cause: new GError('inner', { info: { domain: 'd', reason: 'INNER_SECRET' } }),
+      errors: [new GError('member', { info: { domain: 'd', reason: 'MEMBER_SECRET' } })],
+    })
+    const nestedDenied = fromStatus(
+      toStatus(nestedInfoErr, { cause: 'include', detailPolicy: () => undefined }),
+    )
+    assert.equal((nestedDenied.cause as GError).info, undefined)
+    assert.equal((nestedDenied.errors?.[0] as GError | undefined)?.info, undefined)
+
+    // 32 ordinary details + info with identity detailPolicy keeps all 33 wire entries under throw & degrade
+    const thirtyTwoOrdinary = Array.from({ length: 32 }, (_, i) => ({
+      typeUrl: `type.googleapis.com/acme.v1.D${i}`,
+      value: 'AQ==',
+    }))
+    const fullWithInfo = new GError('32-plus-info', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'FULL_SLOTS' },
+      details: thirtyTwoOrdinary,
+    })
+    for (const overflow of ['throw', 'degrade'] as const) {
+      const status = toStatus(fullWithInfo, { overflow, detailPolicy: (d) => d })
+      assert.equal(status.details.length, 33)
+      const restored = fromStatus(status)
+      assert.equal(restored.details.length, 32)
+      assert.deepEqual(restored.info, fullWithInfo.info)
+    }
+
+    // detailPolicy returning invalid-Base64 ErrorInfo throws TypeError; unrepresentable ErrorInfo stays opaque
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo',
+            value: 'bad!',
+          }),
+        }),
+      TypeError,
+    )
+    const emptyReasonBytes = Buffer.from(
+      toBinary(ErrorInfoSchema, create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: '' })),
+    ).toString('base64')
+    const opaqueReplacement = fromStatus(
+      toStatus(relayedGerr, {
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo',
+          value: emptyReasonBytes,
+        }),
+      }),
+    )
+    assert.equal(opaqueReplacement.info, undefined)
+    assert.equal(opaqueReplacement.details.length, 1)
   })
 })

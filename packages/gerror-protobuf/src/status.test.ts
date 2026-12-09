@@ -279,13 +279,16 @@ describe('gerror-protobuf', () => {
 
     // Exceed node budget (128) on Status decoding
     const wideList = Array.from({ length: 130 }, (_, i) => i)
-    const wideStatus = dataToStatus({
-      version: 1,
-      code: Code.Unknown,
-      message: 'wide',
-      details: [],
-      cause: { kind: 'value', value: wideList },
-    })
+    const wideStatus = dataToStatus(
+      {
+        version: 1,
+        code: Code.Unknown,
+        message: 'wide',
+        details: [],
+        cause: { kind: 'value', value: wideList },
+      },
+      { maxNodes: 256 },
+    )
     assert.throws(() => statusToData(wideStatus), RangeError)
 
     // Enforce message, detail count, detail bytes, and typeUrl limits on statusToData
@@ -478,5 +481,51 @@ describe('gerror-protobuf', () => {
       }
     }
     assert.throws(() => dataToStatus(deepCause), RangeError)
+
+    // Oversized stack rejected by dataToStatus()
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.Internal,
+          message: 'huge stack',
+          details: [],
+          diagnostics: { stack: 's'.repeat(16_385) },
+        }),
+      RangeError,
+    )
+
+    // Shared node budget across root error + value cause array (1 + 1 + 126 = 128 passes; 127th fails)
+    const ok126 = Array.from({ length: 126 }, (_, i) => i)
+    const okStatus = dataToStatus({
+      version: 1,
+      code: Code.InvalidArgument,
+      message: '128 nodes',
+      details: [],
+      cause: { kind: 'value', value: ok126 },
+    })
+    assert.equal(statusToData(okStatus).code, Code.InvalidArgument)
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.InvalidArgument,
+          message: '129 nodes',
+          details: [],
+          cause: { kind: 'value', value: Array.from({ length: 127 }, (_, i) => i) },
+        }),
+      RangeError,
+    )
+
+    // Raised budget threading across toStatus() and fromStatus()
+    const wideErr = new GError('wide', {
+      code: Code.InvalidArgument,
+      cause: Array.from({ length: 200 }, (_, i) => i),
+    })
+    const wideStatus = toStatus(wideErr, { maxNodes: 512 })
+    const wideRestored = fromStatus(wideStatus, { maxNodes: 512 })
+    assert.equal((wideRestored.cause as number[]).length, 200)
+    assert.throws(() => fromStatus(wideStatus, { maxNodes: 0 }), RangeError)
+    assert.throws(() => fromStatus(wideStatus, { maxNodes: 1.5 }), TypeError)
   })
 })

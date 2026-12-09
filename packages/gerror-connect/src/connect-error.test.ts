@@ -7,7 +7,17 @@ import { describe, it } from 'node:test'
 
 import { create, createRegistry, toBinary } from '@bufbuild/protobuf'
 import { file_google_protobuf_empty } from '@bufbuild/protobuf/wkt'
-import { Code as ConnectCode, ConnectError, createClient, createRouterTransport } from '@connectrpc/connect'
+import {
+  Code as ConnectCode,
+  ConnectError,
+  createClient,
+  createConnectRouter,
+  createRouterTransport,
+} from '@connectrpc/connect'
+import { createUniversalHandlerClient } from '@connectrpc/connect/protocol'
+import { createTransport as createConnectTransport } from '@connectrpc/connect/protocol-connect'
+import { createTransport as createGrpcTransport } from '@connectrpc/connect/protocol-grpc'
+import { createTransport as createGrpcWebTransport } from '@connectrpc/connect/protocol-grpc-web'
 import { Code, GError } from 'gerror'
 import { ErrorInfoSchema, fromStatus, RetryInfoSchema, StatusSchema, toStatus } from 'gerror-protobuf'
 
@@ -285,5 +295,70 @@ describe('gerror-connect', () => {
         return true
       },
     )
+
+    // Parametrized across Connect, gRPC, and gRPC-Web protocols
+    const protocols = [
+      { name: 'connect', createTransport: createConnectTransport },
+      { name: 'grpc', createTransport: createGrpcTransport },
+      { name: 'grpc-web', createTransport: createGrpcWebTransport },
+    ] as const
+    for (const proto of protocols) {
+      const router1 = createConnectRouter({ connect: true, grpc: true, grpcWeb: true })
+      router1.service(svc as never, {
+        async failUnknown () {
+          throw toConnectError(origin)
+        },
+      })
+      const baseTransportOpts = {
+        baseUrl: 'http://in-memory.local',
+        useBinaryFormat: true,
+        interceptors: [],
+        acceptCompression: [],
+        sendCompression: null,
+        compressMinBytes: 1024,
+        readMaxBytes: 0xffffffff,
+        writeMaxBytes: 0xffffffff,
+      }
+      const transport1 = proto.createTransport({
+        ...baseTransportOpts,
+        httpClient: createUniversalHandlerClient(router1.handlers),
+      })
+      const client1 = createClient(svc as never, transport1) as {
+        failUnknown: (req: Record<string, never>) => Promise<unknown>
+      }
+
+      const router2 = createConnectRouter({ connect: true, grpc: true, grpcWeb: true })
+      router2.service(svc as never, {
+        async failUnknown () {
+          try {
+            await client1.failUnknown({})
+          } catch (err) {
+            throw toConnectError(fromConnectError(err as ConnectError))
+          }
+          return {}
+        },
+      })
+      const transport2 = proto.createTransport({
+        ...baseTransportOpts,
+        httpClient: createUniversalHandlerClient(router2.handlers),
+      })
+      const client2 = createClient(svc as never, transport2) as {
+        failUnknown: (req: Record<string, never>) => Promise<unknown>
+      }
+
+      await assert.rejects(
+        () => client2.failUnknown({}),
+        (err: unknown) => {
+          const gerr = fromConnectError(err as ConnectError)
+          assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
+          assert.deepEqual(
+            gerr.details,
+            [{ typeUrl: 'type.googleapis.com/acme.Custom', value: 'AQI=' }],
+            `${proto.name} details`,
+          )
+          return true
+        },
+      )
+    }
   })
 })

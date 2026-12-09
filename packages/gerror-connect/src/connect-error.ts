@@ -41,12 +41,13 @@ export interface ConnectErrorOptions extends SerializationOptions {
 /**
  * Converts any `unknown` error into a `ConnectError` using `toStatus()`.
  *
- * Known Protobuf detail schemas registered in `options.registry` (defaults to
- * `createGErrorRegistry()`, including `gerror.v1.ErrorContext` and standard
+ * Known Protobuf detail schemas registered in `options.registry` or
+ * `createGErrorRegistry()` (including `gerror.v1.ErrorContext` and standard
  * `google.rpc.*` details) are unpacked into ConnectRPC `OutgoingDetail` entries.
- * Unknown `Any` details without a schema cannot be passed as `ConnectError`
- * `OutgoingDetail`s in ConnectRPC v2 and are omitted here (use `gerror-protobuf`
- * `toStatus()` for opaque unknown-detail forwarding).
+ * Unregistered `Any` details are forwarded as raw `IncomingDetail` entries
+ * (`type` + `value` bytes). Note: ConnectRPC detail entries carry Protobuf type
+ * names without custom URL prefixes, so custom `typeUrl` prefixes normalize to
+ * `type.googleapis.com/<typeName>` across a Connect hop.
  */
 export function toConnectError (
   error: unknown,

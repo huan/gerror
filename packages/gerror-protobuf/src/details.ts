@@ -173,8 +173,13 @@ export function errorInfo (error: GError | GErrorData): ErrorInfo | undefined {
 export function jsonToProtoValue (
   raw: JsonValue,
   depth = 0,
+  budget: { remainingNodes: number } = { remainingNodes: 128 },
   maxDepth = 8,
 ): Value {
+  budget.remainingNodes -= 1
+  if (budget.remainingNodes < 0) {
+    throw new RangeError('Value cause exceeds maximum node budget')
+  }
   if (depth > maxDepth) {
     throw new RangeError(`Value cause exceeds maximum depth (${maxDepth})`)
   }
@@ -197,7 +202,7 @@ export function jsonToProtoValue (
   }
   if (Array.isArray(raw)) {
     const list: ListValue = create(ListValueSchema, {
-      values: raw.map((item) => jsonToProtoValue(item, depth + 1, maxDepth)),
+      values: raw.map((item) => jsonToProtoValue(item, depth + 1, budget, maxDepth)),
     })
     return create(ValueSchema, { kind: { case: 'listValue', value: list } })
   }
@@ -206,7 +211,7 @@ export function jsonToProtoValue (
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       throw new TypeError(`Disallowed key "${key}" in Value cause`)
     }
-    fields[key] = jsonToProtoValue((raw as Record<string, JsonValue>)[key]!, depth + 1, maxDepth)
+    fields[key] = jsonToProtoValue((raw as Record<string, JsonValue>)[key]!, depth + 1, budget, maxDepth)
   }
   const struct: Struct = create(StructSchema, { fields })
   return create(ValueSchema, { kind: { case: 'structValue', value: struct } })

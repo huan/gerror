@@ -228,6 +228,18 @@ function readGErrorFields(err: Error): {
   return { code: assertCode(candidate.code), details: candidate.details }
 }
 
+function hasCauseForRedaction(error: Error): boolean {
+  let obj: object | null = error
+  while (obj !== null) {
+    const desc = Object.getOwnPropertyDescriptor(obj, 'cause')
+    if (desc !== undefined) {
+      return 'get' in desc ? desc.get !== undefined : desc.value !== undefined
+    }
+    obj = Object.getPrototypeOf(obj) as object | null
+  }
+  return false
+}
+
 function serializeErrorNode(
   err: Error,
   depth: number,
@@ -267,7 +279,11 @@ function serializeErrorNode(
 
     const meta = getGErrorMetadata(err)
     let cause: ErrorCause | undefined
-    if (meta?.omittedCause !== undefined) {
+    if (ctx.policy.cause === 'redact') {
+      if (meta?.omittedCause !== undefined || hasCauseForRedaction(err)) {
+        cause = { kind: 'omitted', reason: 'redacted' }
+      }
+    } else if (meta?.omittedCause !== undefined) {
       cause = { kind: 'omitted', reason: meta.omittedCause.reason }
     } else if ('cause' in err && err.cause !== undefined) {
       cause = serializeCause(err.cause, depth + 1, ctx)
@@ -313,13 +329,21 @@ function serializeErrorNode(
   }
 }
 
-function buildDegradedGErrorData(error: Error, maxBytes: number): GErrorData {
+function buildDegradedGErrorData(
+  error: Error,
+  maxBytes: number,
+  causePolicy: 'redact' | 'include',
+): GErrorData {
   const { code } = readGErrorFields(error)
   const rawMessage = typeof error.message === 'string' ? error.message : ''
   const meta = getGErrorMetadata(error)
 
   let cause: ErrorCause | undefined
-  if (meta?.omittedCause !== undefined) {
+  if (causePolicy === 'redact') {
+    if (meta?.omittedCause !== undefined || hasCauseForRedaction(error)) {
+      cause = { kind: 'omitted', reason: 'redacted' }
+    }
+  } else if (meta?.omittedCause !== undefined) {
     cause = { kind: 'omitted', reason: meta.omittedCause.reason }
   } else if ('cause' in error && error.cause !== undefined) {
     cause = { kind: 'omitted', reason: 'size-limit' }
@@ -357,7 +381,7 @@ export function serializeGError(error: Error, options?: SerializationOptions): G
     return data
   } catch (err) {
     if (policy.overflow === 'degrade' && ctx.budgetError !== undefined && err === ctx.budgetError) {
-      return buildDegradedGErrorData(error, policy.maxBytes)
+      return buildDegradedGErrorData(error, policy.maxBytes, policy.cause)
     }
     throw err
   }

@@ -86,8 +86,8 @@ for (const pkg of ['gerror', 'gerror-protobuf', 'gerror-connect']) {
 
 const err = new GError('packed test', { code: Code.NotFound, cause: { id: 42 } })
 const parsed = GError.parse(GError.stringify(err))
-const fromProto = fromStatus(toStatus(parsed))
-const fromConnect = fromConnectError(toConnectError(fromProto))
+const fromProto = fromStatus(toStatus(parsed, { cause: 'include' }))
+const fromConnect = fromConnectError(toConnectError(fromProto, { cause: 'include' }))
 
 assert.equal(fromConnect.code, Code.NotFound)
 assert.equal(fromConnect.message, 'packed test')

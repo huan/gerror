@@ -10,6 +10,7 @@ All notable changes to this project will be documented in this file.
 - **Connect relay fallback (`#28`, Decision 14):** `toConnectError(error, options)` forwards `onInvalid: 'fallback'` when relaying an existing `ConnectError` under default `overflow: 'degrade'` (preserving upstream code/message with empty details).
 
 ### Changed
+- **Default wire `cause` redaction (`#24` Row 16):** `toStatus()` and `toConnectError()` now default `cause` to `'redact'` (emitting `{ kind: 'omitted', reason: 'redacted' }` during serialization without charging redacted causes to wire budgets or reading cause getters), while persistence APIs (`toData()`, `toJSON()`, `GError.stringify()`) keep `cause: 'include'` and `dataToStatus()` remains a low-level no-policy converter.
 - **`toConnectError()` non-`GError` privacy default & wire-only relay (`#24` Row 11):** Non-`GError`, non-`ConnectError` inputs now map to `Code.Internal` / `'internal error'` (origin-free, no stack/cause leak even under `{ diagnostics: 'include' }`) with the original value kept locally on `connectError.cause`. Relaying an existing `ConnectError` forwards wire state only and never sends process-local `ConnectError.cause` over the wire.
 - **Strict `toConnectError()` options validation (`#28`):** Passing `null` or non-object `options` to `toConnectError()` now throws `TypeError`, matching `fromConnectError()` and core serialization options.
 - **Eager Base64 validation (`#24` Row 2):** `new GError(..., { details })` now validates `detail.value` as strict padded RFC 4648 Base64 at construction time.

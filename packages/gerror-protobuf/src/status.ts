@@ -418,6 +418,9 @@ function encodeStatusWithBudget(data: GErrorData, budget: StatusBudget): Status 
 
 /**
  * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
+ *
+ * Low-level, no-policy converter: forwards `data.cause` verbatim without
+ * applying `cause: 'redact'` or `overflow: 'degrade'`.
  */
 export function dataToStatus(data: GErrorData, options?: ValidationOptions): Status {
   return encodeStatusWithBudget(data, createStatusBudget(options))
@@ -442,12 +445,17 @@ export function statusToData(status: Status, options?: ValidationOptions): GErro
 
 /**
  * Normalizes `error` to a `GError`, serializes it under `options` (defaulting
- * `overflow` to `'degrade'`), and converts it to a `google.rpc.Status` message.
+ * `overflow` to `'degrade'` and `cause` to `'redact'`), and converts it to a
+ * `google.rpc.Status` message.
  */
 export function toStatus(error: unknown, options?: SerializationOptions): Status {
+  if (options !== undefined && (typeof options !== 'object' || options === null)) {
+    throw new TypeError('SerializationOptions must be an object')
+  }
   const effectiveOptions: SerializationOptions = {
     ...options,
     overflow: options?.overflow === undefined ? 'degrade' : options.overflow,
+    cause: options?.cause === undefined ? 'redact' : options.cause,
   }
   const data = GError.from(error).toData(effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)

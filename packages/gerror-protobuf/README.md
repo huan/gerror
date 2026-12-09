@@ -25,8 +25,8 @@ const err = new GError('Puppet not ready', {
   cause: new Error('Puppet not started'),
 })
 
-// Encode to google.rpc.Status
-const status = toStatus(err)
+// Encode to google.rpc.Status (causes are redacted by default; pass { cause: 'include' } to forward)
+const status = toStatus(err, { cause: 'include' })
 const wireBytes = toBinary(StatusSchema, status)
 
 // Decode back to GError
@@ -37,9 +37,9 @@ console.log(decoded.cause) // GError: Puppet not started (or undefined when caus
 
 ## API
 
-- `toStatus(error: unknown, options?: SerializationOptions): Status`
+- `toStatus(error: unknown, options?: SerializationOptions): Status` (defaults `cause` to `'redact'` and `overflow` to `'degrade'`)
 - `fromStatus(status: Status): GError`
-- `dataToStatus(data: GErrorData): Status`
+- `dataToStatus(data: GErrorData): Status` (low-level, no-policy converter; forwards `data.cause` verbatim)
 - `statusToData(status: Status): GErrorData`
 - `createGErrorRegistry(...extraFiles): Registry`
 - Re-exported schemas: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `LocalizedMessageSchema`, `HelpSchema`).

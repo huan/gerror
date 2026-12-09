@@ -157,7 +157,7 @@ describe('gerror-protobuf', () => {
       code: Code.PermissionDenied,
       cause: { role: 'guest' },
     })
-    const status = toStatus(err, { diagnostics: 'include' })
+    const status = toStatus(err, { diagnostics: 'include', cause: 'include' })
     const json = toJson(StatusSchema, status, { registry })
     const parsed = fromJson(StatusSchema, json, { registry })
     const restored = fromStatus(parsed)
@@ -525,7 +525,7 @@ describe('gerror-protobuf', () => {
       code: Code.InvalidArgument,
       cause: Array.from({ length: 200 }, (_, i) => i),
     })
-    const wideStatus = toStatus(wideErr, { maxNodes: 512 })
+    const wideStatus = toStatus(wideErr, { maxNodes: 512, cause: 'include' })
     const wideRestored = fromStatus(wideStatus, { maxNodes: 512 })
     assert.equal((wideRestored.cause as number[]).length, 200)
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 0 }), RangeError)
@@ -550,8 +550,54 @@ describe('gerror-protobuf', () => {
     const compactCause = Array.from({ length: 100 }, () => 0)
     const compactErr = new GError('x', { code: Code.Unknown, cause: compactCause })
     const compactOpts = { maxBytes: 512 }
-    const compactRestored = fromStatus(toStatus(compactErr, compactOpts), compactOpts)
+    const compactRestored = fromStatus(
+      toStatus(compactErr, { ...compactOpts, cause: 'include' }),
+      compactOpts,
+    )
     assert.deepEqual(compactRestored.cause, compactCause)
+
+    // toStatus() redacts cause by default (without charging cause to budget or reading cause getters)
+    const sensitive = new GError('Save failed', {
+      code: Code.Unavailable,
+      details: [packed],
+      cause: new Error('db password leak'),
+    })
+    const redactedData = fromStatus(toStatus(sensitive)).toData()
+    assert.deepEqual(redactedData.cause, { kind: 'omitted', reason: 'redacted' })
+    assert.throws(() => toStatus(sensitive, { cause: 'bad' as never }), TypeError)
+    assert.throws(() => toStatus(sensitive, { cause: null as never }), TypeError)
+    assert.throws(() => sensitive.toData({ cause: null as never }), TypeError)
+    assert.throws(() => sensitive.toData({ diagnostics: null as never }), TypeError)
+
+    // Oversized cause (> maxBytes) + throwing cause getter do not degrade ErrorInfo or throw under default redaction
+    const hugeCause = new Error('x'.repeat(100_000))
+    Object.defineProperty(hugeCause, 'stack', {
+      get() {
+        throw new Error('getter should not run when cause is redacted')
+      },
+    })
+    const hugeRedacted = fromStatus(
+      toStatus(
+        new GError('Save failed', {
+          code: Code.Unavailable,
+          details: [packed],
+          cause: hugeCause,
+        }),
+        { overflow: 'throw' },
+      ),
+    )
+    assert.equal(hugeRedacted.details.length, 1)
+    assert.deepEqual(hugeRedacted.toData().cause, { kind: 'omitted', reason: 'redacted' })
+
+    // Degraded minimal envelope (oversized message + cause) still reports reason: 'redacted'
+    const oversizedMsgWithCause = new GError('m'.repeat(9000), {
+      code: Code.ResourceExhausted,
+      cause: new Error('db leak'),
+    })
+    assert.deepEqual(fromStatus(toStatus(oversizedMsgWithCause)).toData().cause, {
+      kind: 'omitted',
+      reason: 'redacted',
+    })
 
     // toStatus() defaults to overflow: 'degrade' (including explicit { overflow: undefined })
     const oversizedErr = new GError('z'.repeat(9000), {
@@ -586,7 +632,11 @@ describe('gerror-protobuf', () => {
       code: Code.Internal,
       cause: Array.from({ length: 1018 }, () => 'a'.repeat(1025)),
     })
-    const wireDegraded = toStatus(wireHeavyErr, { maxNodes: 1024, maxBytes: 1_048_576 })
+    const wireDegraded = toStatus(wireHeavyErr, {
+      maxNodes: 1024,
+      maxBytes: 1_048_576,
+      cause: 'include',
+    })
     assert.equal(wireDegraded.code, Code.Internal)
     assert.equal(wireDegraded.message, 'wire-heavy')
     assert.deepEqual(fromStatus(wireDegraded).toData().cause, {

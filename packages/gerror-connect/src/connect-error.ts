@@ -67,6 +67,10 @@ export interface FromConnectErrorOptions {
  * names without custom URL prefixes, so custom `typeUrl` prefixes normalize to
  * `type.googleapis.com/<typeName>` across a Connect hop.
  *
+ * Defaults `overflow` to `'degrade'` and `cause` to `'redact'` (emitting
+ * `{ kind: 'omitted', reason: 'redacted' }` on the wire unless `{ cause: 'include' }`
+ * is explicitly passed; local `connectError.cause` is still preserved).
+ *
  * Non-`GError`, non-`ConnectError` inputs are mapped to `Code.Internal` with
  * message `'internal error'` on the wire (using origin-free `GError.fromData`
  * so no local stack leaks even under `{ diagnostics: 'include' }`) and the
@@ -87,6 +91,10 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
   const effectiveOverflow = options?.overflow === undefined ? 'degrade' : options.overflow
   if (effectiveOverflow !== 'throw' && effectiveOverflow !== 'degrade') {
     throw new TypeError(`Invalid overflow option: ${String(effectiveOverflow)}`)
+  }
+  const effectiveCause = options?.cause === undefined ? 'redact' : options.cause
+  if (effectiveCause !== 'redact' && effectiveCause !== 'include') {
+    throw new TypeError(`Invalid cause option: ${String(effectiveCause)}`)
   }
   const isConnect = error instanceof ConnectError
   const isRawNonGError = !isConnect && !GError.isGError(error)
@@ -109,6 +117,7 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
   const status = toStatus(gerror, {
     ...options,
     overflow: effectiveOverflow,
+    cause: effectiveCause,
   })
   const orderedDetails: Array<OutgoingDetail | { type: string; value: Uint8Array }> = []
 

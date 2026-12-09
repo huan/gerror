@@ -236,6 +236,103 @@ function isAggregateErrorInstance(value: unknown): value is AggregateError {
   }
 }
 
+function isCrossRealmPlainRecord(value: object): value is Record<string, unknown> {
+  if (Array.isArray(value)) {
+    return false
+  }
+  const proto = Object.getPrototypeOf(value)
+  return proto === null || Object.getPrototypeOf(proto) === null
+}
+
+function cloneForeignJsonSnapshot(
+  value: unknown,
+  maxGErrorNodes: number,
+  maxGErrorDepth: number,
+  activePath: WeakSet<object> = new WeakSet(),
+  depth = 0,
+  cloneBudget: { remainingNodes: number } = {
+    remainingNodes: Math.max(1024, maxGErrorNodes * 64),
+  },
+  maxCloneDepth = maxGErrorDepth * 8 + 16,
+): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return value
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new TypeError('Non-finite number in bridged GErrorJSON snapshot')
+    }
+    return value
+  }
+  if (typeof value !== 'object') {
+    throw new TypeError('Unsupported value type in bridged GErrorJSON snapshot')
+  }
+  if (activePath.has(value)) {
+    throw new TypeError('Cyclic reference in bridged GErrorJSON snapshot')
+  }
+  if (depth > maxCloneDepth) {
+    throw new RangeError('Bridged GErrorJSON snapshot exceeds clone depth limit')
+  }
+  cloneBudget.remainingNodes -= 1
+  if (cloneBudget.remainingNodes < 0) {
+    throw new RangeError('Bridged GErrorJSON snapshot exceeds clone node limit')
+  }
+
+  activePath.add(value)
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = []
+      for (let i = 0; i < value.length; i += 1) {
+        out.push(
+          cloneForeignJsonSnapshot(
+            value[i],
+            maxGErrorNodes,
+            maxGErrorDepth,
+            activePath,
+            depth + 1,
+            cloneBudget,
+            maxCloneDepth,
+          ),
+        )
+      }
+      return out
+    }
+
+    if (!isCrossRealmPlainRecord(value)) {
+      throw new TypeError('Non-plain object in bridged GErrorJSON snapshot')
+    }
+
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, key)
+      if (desc === undefined || !('value' in desc)) {
+        throw new TypeError('Accessor property in bridged GErrorJSON snapshot')
+      }
+      if (desc.value === undefined) {
+        continue
+      }
+      const clonedVal = cloneForeignJsonSnapshot(
+        desc.value,
+        maxGErrorNodes,
+        maxGErrorDepth,
+        activePath,
+        depth + 1,
+        cloneBudget,
+        maxCloneDepth,
+      )
+      Object.defineProperty(out, key, {
+        value: clonedVal,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+    return out
+  } finally {
+    activePath.delete(value)
+  }
+}
+
 export function normalizeToGError<T extends Error>(
   value: unknown,
   isGError: (candidate: unknown) => candidate is T,
@@ -290,9 +387,13 @@ export function normalizeToGError<T extends Error>(
             diagnostics: 'include',
             overflow: 'throw',
           })
-          const plainSnapshot = JSON.parse(JSON.stringify(rawSnapshot))
           const remainingBudget = budget.remainingNodes + 1
           const remainingDepth = Math.max(1, DEFAULT_MAX_DEPTH - depth)
+          const plainSnapshot = cloneForeignJsonSnapshot(
+            rawSnapshot,
+            remainingBudget,
+            remainingDepth,
+          ) as GErrorJSON
           const bridged = deserializeGError(plainSnapshot, createGError, {
             maxNodes: remainingBudget,
             maxDepth: remainingDepth,

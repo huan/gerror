@@ -86,6 +86,8 @@ try {
 > | `name === 'TimeoutError'` (`AbortSignal.timeout()`) | `Code.DeadlineExceeded` (`4`) | Original error |
 >
 > **Aggregate construction:** Pass `errors` directly to `new GError('batch failed', { code: Code.Internal, errors })` alongside any `Iterable<unknown>`.
+>
+> **Dual-copy / cross-realm bridging:** `GError.isGError()` remains strict to the local `#isGError` brand, while `GError.from(err)` bridges foreign `GError` copies (duplicate installs or `vm` realms) via a single bounded `toJSON()` snapshot. Only the receiving copy gains this bridge — older copies without it (such as `2.1.0`) will still wrap foreign `GError` instances as `Code.Unknown`.
 
 ### 3. Plain JSON Snapshots (`toJSON` / `fromJSON` / `JSON.stringify`)
 

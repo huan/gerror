@@ -265,5 +265,32 @@ describe('GError.from()', () => {
       boundedBatch.errors?.filter((e) => (e as GError).code === Code.NotFound).length,
       12,
     )
+
+    // Nested toJSON() inside a foreign snapshot is never executed during bridging
+    let nestedToJsonCalled = false
+    class NestedHookError extends Error {
+      toJSON() {
+        return {
+          version: 1,
+          code: Code.NotFound,
+          message: 'nested-hook',
+          details: [],
+          cause: {
+            kind: 'value',
+            value: {
+              toJSON() {
+                nestedToJsonCalled = true
+                return { sneaky: true }
+              },
+            },
+          },
+        }
+      }
+    }
+    const nestedHookErr = new NestedHookError('nested-hook')
+    const bridgedNestedHook = GError.from(nestedHookErr)
+    assert.equal(nestedToJsonCalled, false)
+    assert.equal(bridgedNestedHook.code, Code.Unknown)
+    assert.equal(bridgedNestedHook.cause, nestedHookErr)
   })
 })

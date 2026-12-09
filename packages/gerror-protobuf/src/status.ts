@@ -444,9 +444,12 @@ export function statusToData(status: Status, options?: ValidationOptions): GErro
 }
 
 /**
- * Normalizes `error` to a `GError`, serializes it under `options` (defaulting
- * `overflow` to `'degrade'` and `cause` to `'redact'`), and converts it to a
- * `google.rpc.Status` message.
+ * Converts `error` to a `google.rpc.Status` message under `options` (defaulting
+ * `overflow` to `'degrade'` and `cause` to `'redact'`).
+ *
+ * Non-`GError` inputs fail closed on the wire as `Code.Internal` with message
+ * `'internal error'` (origin-free, without leaking raw exception messages or
+ * local stacks even under `{ diagnostics: 'include' }`).
  */
 export function toStatus(error: unknown, options?: SerializationOptions): Status {
   if (options !== undefined && (typeof options !== 'object' || options === null)) {
@@ -457,7 +460,26 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
     overflow: options?.overflow === undefined ? 'degrade' : options.overflow,
     cause: options?.cause === undefined ? 'redact' : options.cause,
   }
-  const data = GError.from(error).toData(effectiveOptions)
+  let gerror: GError
+  if (GError.isGError(error)) {
+    gerror = error
+  } else {
+    gerror = GError.fromData({
+      version: 1,
+      code: Code.Internal,
+      message: 'internal error',
+      details: [],
+    })
+    // Shadow any inherited Error.prototype / GError.prototype cause so
+    // non-GError wire fallbacks remain strictly zero-detail under any policy.
+    Object.defineProperty(gerror, 'cause', {
+      value: undefined,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    })
+  }
+  const data = gerror.toData(effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)
   try {
     return encodeStatusWithBudget(data, budget)

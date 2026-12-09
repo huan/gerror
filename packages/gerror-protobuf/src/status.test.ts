@@ -599,6 +599,40 @@ describe('gerror-protobuf', () => {
       reason: 'redacted',
     })
 
+    // Non-GError inputs fail closed to Code.Internal 'internal error' (origin-free, zero details)
+    const rawStatus = toStatus(new Error('db password'), {
+      diagnostics: 'include',
+      cause: 'include',
+    })
+    assert.equal(rawStatus.code, Code.Internal)
+    assert.equal(rawStatus.message, 'internal error')
+    assert.equal(rawStatus.details.length, 0)
+
+    const rawAggStatus = toStatus(new AggregateError([new Error('secret')], 'batch'))
+    assert.equal(rawAggStatus.code, Code.Internal)
+    assert.equal(rawAggStatus.message, 'internal error')
+    assert.equal(rawAggStatus.details.length, 0)
+
+    // Inherited prototype cause cannot leak onto synthetic non-GError wire fallback
+    const hadOwnProtoCause = Object.getOwnPropertyDescriptor(Error.prototype, 'cause')
+    Object.defineProperty(Error.prototype, 'cause', {
+      value: 'leaked-prototype-cause',
+      configurable: true,
+      writable: true,
+    })
+    try {
+      const protoPolluted = toStatus('non-gerror', { cause: 'include' })
+      assert.equal(protoPolluted.code, Code.Internal)
+      assert.equal(protoPolluted.message, 'internal error')
+      assert.equal(protoPolluted.details.length, 0)
+    } finally {
+      if (hadOwnProtoCause) {
+        Object.defineProperty(Error.prototype, 'cause', hadOwnProtoCause)
+      } else {
+        delete (Error.prototype as { cause?: unknown }).cause
+      }
+    }
+
     // toStatus() defaults to overflow: 'degrade' (including explicit { overflow: undefined })
     const oversizedErr = new GError('z'.repeat(9000), {
       code: Code.ResourceExhausted,

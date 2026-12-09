@@ -7,7 +7,7 @@
  * in private metadata.
  */
 
-import type { GErrorData, GErrorOptions, JsonValue } from './data.ts'
+import type { GErrorData, GErrorOptions, JsonValue, ValidationOptions } from './data.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
 import { validateGErrorData } from './validate.ts'
 
@@ -78,7 +78,8 @@ function reconstructNode<T extends Error> (
 export function deserializeGError<T extends Error> (
   raw: unknown,
   createGError: DeserializedGErrorFactory<T>,
+  options?: ValidationOptions,
 ): T {
-  const validated = validateGErrorData(raw)
+  const validated = validateGErrorData(raw, options)
   return reconstructNode(validated, createGError)
 }

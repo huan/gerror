@@ -13,17 +13,16 @@ import type {
   ErrorDiagnostics,
   GErrorData,
   JsonValue,
+  ValidationOptions,
 } from './data.ts'
 import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_DEPTH,
   DEFAULT_MAX_DETAIL_BYTES,
   DEFAULT_MAX_DETAILS,
   DEFAULT_MAX_ERRORS,
   DEFAULT_MAX_MESSAGE_BYTES,
-  DEFAULT_MAX_NODES,
   DEFAULT_MAX_STACK_BYTES,
   DEFAULT_MAX_TYPE_URL_BYTES,
+  resolveValidationPolicy,
   utf8ByteLength,
   validateStandardBase64,
 } from './limits.ts'
@@ -52,6 +51,8 @@ const OMITTED_REASONS = new Set([
 
 interface ValidationBudget {
   remainingNodes: number
+  readonly maxDepth: number
+  readonly maxNodes: number
 }
 
 function isPlainRecord (value: unknown): value is Record<string, unknown> {
@@ -77,7 +78,7 @@ function assertAllowedKeys (
 function consumeNode (budget: ValidationBudget): void {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
-    throw new RangeError(`GErrorData exceeds maximum node budget (${DEFAULT_MAX_NODES})`)
+    throw new RangeError(`GErrorData exceeds maximum node budget (${budget.maxNodes})`)
   }
 }
 
@@ -146,8 +147,8 @@ function validateJsonValue (
   budget: ValidationBudget,
 ): JsonValue {
   consumeNode(budget)
-  if (depth > DEFAULT_MAX_DEPTH) {
-    throw new RangeError(`JsonValue exceeds maximum depth (${DEFAULT_MAX_DEPTH})`)
+  if (depth > budget.maxDepth) {
+    throw new RangeError(`JsonValue exceeds maximum depth (${budget.maxDepth})`)
   }
 
   if (raw === null || typeof raw === 'boolean' || typeof raw === 'string') {
@@ -225,8 +226,8 @@ function validateNode (
   budget: ValidationBudget,
 ): GErrorData {
   consumeNode(budget)
-  if (depth > DEFAULT_MAX_DEPTH) {
-    throw new RangeError(`GErrorData exceeds maximum depth (${DEFAULT_MAX_DEPTH})`)
+  if (depth > budget.maxDepth) {
+    throw new RangeError(`GErrorData exceeds maximum depth (${budget.maxDepth})`)
   }
   if (!isPlainRecord(raw)) {
     throw new TypeError('GErrorData must be a plain object')
@@ -309,12 +310,20 @@ function validateNode (
  * @throws {TypeError} On structural, type, version, `Code`, or Base64 errors.
  * @throws {RangeError} When depth, node, detail, or UTF-8 byte budgets are exceeded.
  */
-export function validateGErrorData (raw: unknown): GErrorData {
-  const budget: ValidationBudget = { remainingNodes: DEFAULT_MAX_NODES }
+export function validateGErrorData (
+  raw: unknown,
+  options?: ValidationOptions,
+): GErrorData {
+  const policy = resolveValidationPolicy(options)
+  const budget: ValidationBudget = {
+    remainingNodes: policy.maxNodes,
+    maxDepth: policy.maxDepth,
+    maxNodes: policy.maxNodes,
+  }
   const validated = validateNode(raw, 0, budget)
   const totalBytes = utf8ByteLength(JSON.stringify(validated))
-  if (totalBytes > DEFAULT_MAX_BYTES) {
-    throw new RangeError(`GErrorData exceeds maximum serialized size (${DEFAULT_MAX_BYTES} bytes)`)
+  if (totalBytes > policy.maxBytes) {
+    throw new RangeError(`GErrorData exceeds maximum serialized size (${policy.maxBytes} bytes)`)
   }
   return validated
 }

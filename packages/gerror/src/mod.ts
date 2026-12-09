@@ -14,5 +14,6 @@ export type {
   GErrorOptions,
   JsonValue,
   SerializationOptions,
+  ValidationOptions,
 } from './data.ts'
 export { GError } from './gerror.ts'

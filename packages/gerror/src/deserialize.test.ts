@@ -195,4 +195,31 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
       RangeError,
     )
   })
+
+  it('returns undefined from err.diagnostics when fromData() input omitted diagnostics', () => {
+    const err = new GError('local fail', { code: Code.NotFound })
+    const restored = GError.fromData(err.toData())
+    assert.equal(restored.diagnostics, undefined)
+    assert.equal(restored.toData({ diagnostics: 'include' }).diagnostics, undefined)
+  })
+
+  it('supports bounded ValidationOptions overrides on fromData(), fromJSON(), and parse()', () => {
+    const wideArray = Array.from({ length: 140 }, (_, i) => i)
+    const err = new GError('wide payload', {
+      code: Code.InvalidArgument,
+      cause: wideArray,
+    })
+    const json = GError.stringify(err, { maxNodes: 256 })
+
+    // Default budget (128 nodes) rejects it
+    assert.throws(() => GError.parse(json), RangeError)
+
+    // Raised budget (clamped to HARD_CAP) succeeds
+    const restored = GError.parse(json, { maxNodes: 256 })
+    assert.deepEqual(restored.cause, wideArray)
+
+    // Invalid ValidationOptions throw TypeError / RangeError
+    assert.throws(() => GError.fromData(err.toData({ maxNodes: 256 }), null as never), TypeError)
+    assert.throws(() => GError.fromJSON(err.toData({ maxNodes: 256 }), { maxNodes: 0 }), RangeError)
+  })
 })

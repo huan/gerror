@@ -9,31 +9,13 @@
  */
 
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { pathToFileURL } from 'node:url'
 
 import { Code, GError } from 'gerror'
+import * as legacy from 'gerror-v2.1.0'
 
 describe('Published gerror@2.1.0 <-> workspace GError cross-copy bridge', () => {
-  it('bridges a real gerror@2.1.0 aggregate with classified child and diagnostics', async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'gerror-210-interop-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-
-    execFileSync(
-      'npm',
-      ['install', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '--prefix', dir, 'gerror@2.1.0'],
-      { stdio: 'pipe' },
-    )
-
-    const legacyModUrl = pathToFileURL(join(dir, 'node_modules/gerror/dist/mod.js')).href
-    const legacy = (await import(legacyModUrl)) as {
-      Code: typeof Code
-      GError: typeof GError
-    }
+  it('bridges a real gerror@2.1.0 aggregate with classified child and diagnostics', () => {
 
     const legacyChild = new legacy.GError('invalid token', {
       code: legacy.Code.Unauthenticated,

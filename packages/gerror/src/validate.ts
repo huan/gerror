@@ -40,18 +40,67 @@ const OMITTED_REASONS = new Set([
   'redacted',
 ])
 
+export interface InternalValidationOptions extends ValidationOptions {
+  readonly foreignRealmRecords?: boolean
+}
+
 interface ValidationBudget {
   remainingNodes: number
   readonly maxDepth: number
   readonly maxNodes: number
+  readonly foreignRealmRecords: boolean
+  readonly activePath: WeakSet<object>
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+function isPlainRecord(
+  value: unknown,
+  foreignRealmRecords: boolean,
+): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false
   }
   const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
+  if (proto === Object.prototype || proto === null) {
+    return true
+  }
+  return foreignRealmRecords && Object.getPrototypeOf(proto) === null
+}
+
+function readOwnProperty(
+  obj: Record<string, unknown>,
+  key: string,
+  foreignRealmRecords: boolean,
+): unknown {
+  if (!foreignRealmRecords) {
+    return obj[key]
+  }
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (desc === undefined) {
+    return undefined
+  }
+  if (!('value' in desc)) {
+    throw new TypeError(`Accessor property "${key}" is not allowed in GErrorJSON`)
+  }
+  return desc.value
+}
+
+function readOwnArrayEntry(
+  arr: unknown[],
+  index: number,
+  foreignRealmRecords: boolean,
+  sparseMessage: string,
+): unknown {
+  if (!foreignRealmRecords) {
+    if (!(index in arr)) {
+      throw new TypeError(sparseMessage)
+    }
+    return arr[index]
+  }
+  const desc = Object.getOwnPropertyDescriptor(arr, String(index))
+  if (desc === undefined || !('value' in desc)) {
+    throw new TypeError(sparseMessage)
+  }
+  return desc.value
 }
 
 function assertAllowedKeys(
@@ -73,14 +122,14 @@ function consumeNode(budget: ValidationBudget): void {
   }
 }
 
-function validateDetail(raw: unknown): ErrorDetail {
-  if (!isPlainRecord(raw)) {
+function validateDetail(raw: unknown, foreignRealmRecords: boolean): ErrorDetail {
+  if (!isPlainRecord(raw, foreignRealmRecords)) {
     throw new TypeError('ErrorDetail must be a plain object')
   }
   assertAllowedKeys(raw, ALLOWED_DETAIL_KEYS, 'ErrorDetail')
 
-  const typeUrl = raw['typeUrl']
-  const value = raw['value']
+  const typeUrl = readOwnProperty(raw, 'typeUrl', foreignRealmRecords)
+  const value = readOwnProperty(raw, 'value', foreignRealmRecords)
   if (typeof typeUrl !== 'string' || typeof value !== 'string') {
     throw new TypeError('ErrorDetail requires string typeUrl and value')
   }
@@ -94,15 +143,15 @@ function validateDetail(raw: unknown): ErrorDetail {
   return { typeUrl, value }
 }
 
-function validateDiagnostics(raw: unknown): ErrorDiagnostics {
-  if (!isPlainRecord(raw)) {
+function validateDiagnostics(raw: unknown, foreignRealmRecords: boolean): ErrorDiagnostics {
+  if (!isPlainRecord(raw, foreignRealmRecords)) {
     throw new TypeError('ErrorDiagnostics must be a plain object')
   }
   assertAllowedKeys(raw, ALLOWED_DIAGNOSTICS_KEYS, 'ErrorDiagnostics')
 
-  const name = raw['name']
-  const stack = raw['stack']
-  const originalCode = raw['originalCode']
+  const name = readOwnProperty(raw, 'name', foreignRealmRecords)
+  const stack = readOwnProperty(raw, 'stack', foreignRealmRecords)
+  const originalCode = readOwnProperty(raw, 'originalCode', foreignRealmRecords)
 
   if (name !== undefined && typeof name !== 'string') {
     throw new TypeError('ErrorDiagnostics.name must be a string')
@@ -148,59 +197,98 @@ function validateJsonValue(raw: unknown, depth: number, budget: ValidationBudget
     return Object.is(raw, -0) ? 0 : raw
   }
   if (Array.isArray(raw)) {
-    const out: JsonValue[] = []
-    for (let i = 0; i < raw.length; i += 1) {
-      if (!(i in raw)) {
-        throw new TypeError('Sparse arrays are not valid in canonical GErrorJSON')
-      }
-      out.push(validateJsonValue(raw[i], depth + 1, budget))
+    if (budget.activePath.has(raw)) {
+      throw new TypeError('Cyclic reference in GErrorJSON JsonValue')
     }
-    return out
+    if (raw.length > budget.remainingNodes) {
+      throw new RangeError(`GErrorJSON exceeds maximum node budget (${budget.maxNodes})`)
+    }
+    budget.activePath.add(raw)
+    try {
+      const out: JsonValue[] = []
+      for (let i = 0; i < raw.length; i += 1) {
+        const entry = readOwnArrayEntry(
+          raw,
+          i,
+          budget.foreignRealmRecords,
+          'Sparse arrays are not valid in canonical GErrorJSON',
+        )
+        out.push(validateJsonValue(entry, depth + 1, budget))
+      }
+      return out
+    } finally {
+      budget.activePath.delete(raw)
+    }
   }
-  if (isPlainRecord(raw)) {
-    const out: Record<string, JsonValue> = {}
-    for (const key of Object.keys(raw)) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        throw new TypeError(`Disallowed key "${key}" in JsonValue`)
-      }
-      out[key] = validateJsonValue(raw[key], depth + 1, budget)
+  if (isPlainRecord(raw, budget.foreignRealmRecords)) {
+    if (budget.activePath.has(raw)) {
+      throw new TypeError('Cyclic reference in GErrorJSON JsonValue')
     }
-    return out
+    budget.activePath.add(raw)
+    try {
+      const out: Record<string, JsonValue> = {}
+      for (const key of Object.keys(raw)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          throw new TypeError(`Disallowed key "${key}" in JsonValue`)
+        }
+        const entry = readOwnProperty(raw, key, budget.foreignRealmRecords)
+        out[key] = validateJsonValue(entry, depth + 1, budget)
+      }
+      return out
+    } finally {
+      budget.activePath.delete(raw)
+    }
   }
   throw new TypeError('Unsupported value in GErrorJSON JsonValue')
 }
 
 function validateCause(raw: unknown, depth: number, budget: ValidationBudget): ErrorCause {
-  if (!isPlainRecord(raw)) {
+  if (!isPlainRecord(raw, budget.foreignRealmRecords)) {
     throw new TypeError('ErrorCause must be a plain object')
   }
-  const kind = raw['kind']
-  if (kind === 'error') {
-    assertAllowedKeys(raw, ALLOWED_CAUSE_ERROR_KEYS, 'ErrorCause(error)')
-    return {
-      kind: 'error',
-      error: validateNode(raw['error'], depth, budget),
-    }
+  if (budget.activePath.has(raw)) {
+    throw new TypeError('Cyclic reference in GErrorJSON ErrorCause')
   }
-  if (kind === 'value') {
-    assertAllowedKeys(raw, ALLOWED_CAUSE_VALUE_KEYS, 'ErrorCause(value)')
-    return {
-      kind: 'value',
-      value: validateJsonValue(raw['value'], depth, budget),
+  budget.activePath.add(raw)
+  try {
+    const kind = readOwnProperty(raw, 'kind', budget.foreignRealmRecords)
+    if (kind === 'error') {
+      assertAllowedKeys(raw, ALLOWED_CAUSE_ERROR_KEYS, 'ErrorCause(error)')
+      return {
+        kind: 'error',
+        error: validateNode(
+          readOwnProperty(raw, 'error', budget.foreignRealmRecords),
+          depth,
+          budget,
+        ),
+      }
     }
+    if (kind === 'value') {
+      assertAllowedKeys(raw, ALLOWED_CAUSE_VALUE_KEYS, 'ErrorCause(value)')
+      return {
+        kind: 'value',
+        value: validateJsonValue(
+          readOwnProperty(raw, 'value', budget.foreignRealmRecords),
+          depth,
+          budget,
+        ),
+      }
+    }
+    if (kind === 'omitted') {
+      assertAllowedKeys(raw, ALLOWED_CAUSE_OMITTED_KEYS, 'ErrorCause(omitted)')
+      const reason = readOwnProperty(raw, 'reason', budget.foreignRealmRecords)
+      if (typeof reason !== 'string' || !OMITTED_REASONS.has(reason)) {
+        throw new TypeError(`Invalid omitted cause reason: ${String(reason)}`)
+      }
+      return {
+        kind: 'omitted',
+        reason: reason as Extract<ErrorCause, { readonly kind: 'omitted' }>['reason'],
+      }
+    }
+    throw new TypeError(`Invalid ErrorCause.kind: ${String(kind)}`)
+  } finally {
+    budget.activePath.delete(raw)
   }
-  if (kind === 'omitted') {
-    assertAllowedKeys(raw, ALLOWED_CAUSE_OMITTED_KEYS, 'ErrorCause(omitted)')
-    const reason = raw['reason']
-    if (typeof reason !== 'string' || !OMITTED_REASONS.has(reason)) {
-      throw new TypeError(`Invalid omitted cause reason: ${String(reason)}`)
-    }
-    return {
-      kind: 'omitted',
-      reason: reason as Extract<ErrorCause, { readonly kind: 'omitted' }>['reason'],
-    }
-  }
-  throw new TypeError(`Invalid ErrorCause.kind: ${String(kind)}`)
 }
 
 function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GErrorJSON {
@@ -208,72 +296,112 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
   if (depth > budget.maxDepth) {
     throw new RangeError(`GErrorJSON exceeds maximum depth (${budget.maxDepth})`)
   }
-  if (!isPlainRecord(raw)) {
+  if (!isPlainRecord(raw, budget.foreignRealmRecords)) {
     throw new TypeError('GErrorJSON must be a plain object')
   }
-
-  if (raw['version'] !== 1) {
-    throw new TypeError(`Unsupported GErrorJSON version: ${String(raw['version'])}`)
+  if (budget.activePath.has(raw)) {
+    throw new TypeError('Cyclic reference in GErrorJSON')
   }
-  const code = assertCode(raw['code'])
-
-  const message = raw['message']
-  if (typeof message !== 'string') {
-    throw new TypeError('GErrorJSON.message must be a string')
-  }
-  if (utf8ByteLength(message) > DEFAULT_MAX_MESSAGE_BYTES) {
-    throw new RangeError(`GErrorJSON.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
-  }
-
-  const rawDetails = raw['details']
-  if (!Array.isArray(rawDetails)) {
-    throw new TypeError('GErrorJSON.details must be an array')
-  }
-  if (rawDetails.length > DEFAULT_MAX_DETAILS) {
-    throw new RangeError(`GErrorJSON.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
-  }
-  const details: ErrorDetail[] = []
-  for (let i = 0; i < rawDetails.length; i += 1) {
-    if (!(i in rawDetails)) {
-      throw new TypeError('GErrorJSON.details must not be sparse')
+  budget.activePath.add(raw)
+  try {
+    const version = readOwnProperty(raw, 'version', budget.foreignRealmRecords)
+    if (version !== 1) {
+      throw new TypeError(`Unsupported GErrorJSON version: ${String(version)}`)
     }
-    details.push(validateDetail(rawDetails[i]))
-  }
+    const code = assertCode(readOwnProperty(raw, 'code', budget.foreignRealmRecords))
 
-  const diagnostics =
-    raw['diagnostics'] !== undefined ? validateDiagnostics(raw['diagnostics']) : undefined
-
-  const cause =
-    raw['cause'] !== undefined ? validateCause(raw['cause'], depth + 1, budget) : undefined
-
-  let errors: GErrorJSON[] | undefined
-  if (raw['errors'] !== undefined) {
-    const rawErrors = raw['errors']
-    if (!Array.isArray(rawErrors)) {
-      throw new TypeError('GErrorJSON.errors must be an array')
+    const message = readOwnProperty(raw, 'message', budget.foreignRealmRecords)
+    if (typeof message !== 'string') {
+      throw new TypeError('GErrorJSON.message must be a string')
     }
-    if (rawErrors.length > DEFAULT_MAX_ERRORS) {
-      throw new RangeError(`GErrorJSON.errors exceeds maximum count (${DEFAULT_MAX_ERRORS})`)
+    if (utf8ByteLength(message) > DEFAULT_MAX_MESSAGE_BYTES) {
+      throw new RangeError(`GErrorJSON.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
     }
-    if (rawErrors.length > 0) {
-      errors = []
-      for (let i = 0; i < rawErrors.length; i += 1) {
-        if (!(i in rawErrors)) {
-          throw new TypeError('GErrorJSON.errors must not be sparse')
+
+    const rawDetails = readOwnProperty(raw, 'details', budget.foreignRealmRecords)
+    if (!Array.isArray(rawDetails)) {
+      throw new TypeError('GErrorJSON.details must be an array')
+    }
+    if (rawDetails.length > DEFAULT_MAX_DETAILS) {
+      throw new RangeError(`GErrorJSON.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
+    }
+    const details: ErrorDetail[] = []
+    for (let i = 0; i < rawDetails.length; i += 1) {
+      const entry = readOwnArrayEntry(
+        rawDetails,
+        i,
+        budget.foreignRealmRecords,
+        'GErrorJSON.details must not be sparse',
+      )
+      details.push(validateDetail(entry, budget.foreignRealmRecords))
+    }
+
+    const rawDiagnostics = readOwnProperty(raw, 'diagnostics', budget.foreignRealmRecords)
+    const diagnostics =
+      rawDiagnostics !== undefined
+        ? validateDiagnostics(rawDiagnostics, budget.foreignRealmRecords)
+        : undefined
+
+    const rawCause = readOwnProperty(raw, 'cause', budget.foreignRealmRecords)
+    const cause = rawCause !== undefined ? validateCause(rawCause, depth + 1, budget) : undefined
+
+    let errors: GErrorJSON[] | undefined
+    const rawErrors = readOwnProperty(raw, 'errors', budget.foreignRealmRecords)
+    if (rawErrors !== undefined) {
+      if (!Array.isArray(rawErrors)) {
+        throw new TypeError('GErrorJSON.errors must be an array')
+      }
+      if (rawErrors.length > DEFAULT_MAX_ERRORS) {
+        throw new RangeError(`GErrorJSON.errors exceeds maximum count (${DEFAULT_MAX_ERRORS})`)
+      }
+      if (rawErrors.length > 0) {
+        errors = []
+        for (let i = 0; i < rawErrors.length; i += 1) {
+          const entry = readOwnArrayEntry(
+            rawErrors,
+            i,
+            budget.foreignRealmRecords,
+            'GErrorJSON.errors must not be sparse',
+          )
+          errors.push(validateNode(entry, depth + 1, budget))
         }
-        errors.push(validateNode(rawErrors[i], depth + 1, budget))
       }
     }
-  }
 
+    return {
+      version: 1,
+      code,
+      message,
+      details,
+      ...(diagnostics !== undefined ? { diagnostics } : {}),
+      ...(cause !== undefined ? { cause } : {}),
+      ...(errors !== undefined ? { errors } : {}),
+    }
+  } finally {
+    budget.activePath.delete(raw)
+  }
+}
+
+export function validateGErrorJSONWithStats(
+  raw: unknown,
+  options?: InternalValidationOptions,
+): { readonly value: GErrorJSON; readonly nodesUsed: number } {
+  const policy = resolveValidationPolicy(options)
+  const budget: ValidationBudget = {
+    remainingNodes: policy.maxNodes,
+    maxDepth: policy.maxDepth,
+    maxNodes: policy.maxNodes,
+    foreignRealmRecords: options?.foreignRealmRecords === true,
+    activePath: new WeakSet(),
+  }
+  const validated = validateNode(raw, 0, budget)
+  const totalBytes = utf8ByteLength(JSON.stringify(validated))
+  if (totalBytes > policy.maxBytes) {
+    throw new RangeError(`GErrorJSON exceeds maximum serialized size (${policy.maxBytes} bytes)`)
+  }
   return {
-    version: 1,
-    code,
-    message,
-    details,
-    ...(diagnostics !== undefined ? { diagnostics } : {}),
-    ...(cause !== undefined ? { cause } : {}),
-    ...(errors !== undefined ? { errors } : {}),
+    value: validated,
+    nodesUsed: policy.maxNodes - budget.remainingNodes,
   }
 }
 
@@ -285,16 +413,5 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
  * @throws {RangeError} When depth, node, detail, or UTF-8 byte budgets are exceeded.
  */
 export function validateGErrorJSON(raw: unknown, options?: ValidationOptions): GErrorJSON {
-  const policy = resolveValidationPolicy(options)
-  const budget: ValidationBudget = {
-    remainingNodes: policy.maxNodes,
-    maxDepth: policy.maxDepth,
-    maxNodes: policy.maxNodes,
-  }
-  const validated = validateNode(raw, 0, budget)
-  const totalBytes = utf8ByteLength(JSON.stringify(validated))
-  if (totalBytes > policy.maxBytes) {
-    throw new RangeError(`GErrorJSON exceeds maximum serialized size (${policy.maxBytes} bytes)`)
-  }
-  return validated
+  return validateGErrorJSONWithStats(raw, options).value
 }

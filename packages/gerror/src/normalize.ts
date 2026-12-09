@@ -11,8 +11,8 @@
  */
 
 import { Code } from './code.ts'
-import type { ErrorDiagnostics, GErrorJSON, GErrorOptions } from './data.ts'
-import { deserializeGError } from './deserialize.ts'
+import type { ErrorDiagnostics, GErrorOptions } from './data.ts'
+import { deserializeGErrorWithStats } from './deserialize.ts'
 import { DEFAULT_MAX_DEPTH, DEFAULT_MAX_ERRORS, DEFAULT_MAX_NODES } from './limits.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
 
@@ -184,42 +184,6 @@ export function normalizeAggregateMembers<T extends Error>(
   return aggregateErrors.length > 0 ? aggregateErrors : undefined
 }
 
-export function countValueNodes(value: unknown): number {
-  if (value === null || typeof value !== 'object') {
-    return 1
-  }
-  let count = 1
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      count += countValueNodes(item)
-    }
-  } else {
-    for (const val of Object.values(value)) {
-      count += countValueNodes(val)
-    }
-  }
-  return count
-}
-
-function countGErrorJsonNodes(json: GErrorJSON): number {
-  let count = 1
-  if (json.cause !== undefined) {
-    if (json.cause.kind === 'error') {
-      count += countGErrorJsonNodes(json.cause.error)
-    } else if (json.cause.kind === 'value') {
-      count += countValueNodes(json.cause.value)
-    } else {
-      count += 1
-    }
-  }
-  if (json.errors !== undefined) {
-    for (const member of json.errors) {
-      count += countGErrorJsonNodes(member)
-    }
-  }
-  return count
-}
-
 export function isNativeError(value: unknown): value is Error {
   try {
     return typeof Error.isError === 'function' ? Error.isError(value) : value instanceof Error
@@ -233,110 +197,6 @@ function isAggregateErrorInstance(value: unknown): value is AggregateError {
     return value instanceof AggregateError
   } catch {
     return false
-  }
-}
-
-function isCrossRealmPlainRecord(value: object): value is Record<string, unknown> {
-  if (Array.isArray(value)) {
-    return false
-  }
-  const proto = Object.getPrototypeOf(value)
-  return proto === null || Object.getPrototypeOf(proto) === null
-}
-
-function cloneForeignJsonSnapshot(
-  value: unknown,
-  maxGErrorNodes: number,
-  maxGErrorDepth: number,
-  activePath: WeakSet<object> = new WeakSet(),
-  depth = 0,
-  cloneBudget: { remainingNodes: number } = {
-    remainingNodes: Math.max(1024, maxGErrorNodes * 64),
-  },
-  maxCloneDepth = maxGErrorDepth * 8 + 16,
-): unknown {
-  cloneBudget.remainingNodes -= 1
-  if (cloneBudget.remainingNodes < 0) {
-    throw new RangeError('Bridged GErrorJSON snapshot exceeds clone node limit')
-  }
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
-    return value
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new TypeError('Non-finite number in bridged GErrorJSON snapshot')
-    }
-    return value
-  }
-  if (typeof value !== 'object') {
-    throw new TypeError('Unsupported value type in bridged GErrorJSON snapshot')
-  }
-  if (activePath.has(value)) {
-    throw new TypeError('Cyclic reference in bridged GErrorJSON snapshot')
-  }
-  if (depth > maxCloneDepth) {
-    throw new RangeError('Bridged GErrorJSON snapshot exceeds clone depth limit')
-  }
-
-  activePath.add(value)
-  try {
-    if (Array.isArray(value)) {
-      if (value.length > cloneBudget.remainingNodes) {
-        throw new RangeError('Bridged GErrorJSON array exceeds clone node limit')
-      }
-      const out: unknown[] = []
-      for (let i = 0; i < value.length; i += 1) {
-        const desc = Object.getOwnPropertyDescriptor(value, String(i))
-        if (desc === undefined || !('value' in desc)) {
-          throw new TypeError('Sparse or accessor array entry in bridged GErrorJSON snapshot')
-        }
-        out.push(
-          cloneForeignJsonSnapshot(
-            desc.value,
-            maxGErrorNodes,
-            maxGErrorDepth,
-            activePath,
-            depth + 1,
-            cloneBudget,
-            maxCloneDepth,
-          ),
-        )
-      }
-      return out
-    }
-
-    if (!isCrossRealmPlainRecord(value)) {
-      throw new TypeError('Non-plain object in bridged GErrorJSON snapshot')
-    }
-
-    const out: Record<string, unknown> = {}
-    for (const key of Object.keys(value)) {
-      const desc = Object.getOwnPropertyDescriptor(value, key)
-      if (desc === undefined || !('value' in desc)) {
-        throw new TypeError('Accessor property in bridged GErrorJSON snapshot')
-      }
-      if (desc.value === undefined) {
-        continue
-      }
-      const clonedVal = cloneForeignJsonSnapshot(
-        desc.value,
-        maxGErrorNodes,
-        maxGErrorDepth,
-        activePath,
-        depth + 1,
-        cloneBudget,
-        maxCloneDepth,
-      )
-      Object.defineProperty(out, key, {
-        value: clonedVal,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
-    }
-    return out
-  } finally {
-    activePath.delete(value)
   }
 }
 
@@ -396,22 +256,23 @@ export function normalizeToGError<T extends Error>(
           })
           const remainingBudget = budget.remainingNodes + 1
           const remainingDepth = Math.max(1, DEFAULT_MAX_DEPTH - depth)
-          const plainSnapshot = cloneForeignJsonSnapshot(
+          const { error: bridged, nodesUsed } = deserializeGErrorWithStats(
             rawSnapshot,
-            remainingBudget,
-            remainingDepth,
-          ) as GErrorJSON
-          const bridged = deserializeGError(plainSnapshot, createGError, {
-            maxNodes: remainingBudget,
-            maxDepth: remainingDepth,
-          })
+            createGError,
+            {
+              maxNodes: remainingBudget,
+              maxDepth: remainingDepth,
+              foreignRealmRecords: true,
+            },
+          )
           if (
             depth >= DEFAULT_MAX_DEPTH &&
-            (plainSnapshot.cause !== undefined || plainSnapshot.errors !== undefined)
+            (bridged.cause !== undefined ||
+              (bridged as { readonly errors?: readonly unknown[] }).errors !== undefined)
           ) {
             throw new RangeError('Bridged GError exceeds depth budget')
           }
-          budget.remainingNodes -= Math.max(0, countGErrorJsonNodes(plainSnapshot) - 1)
+          budget.remainingNodes -= Math.max(0, nodesUsed - 1)
           return bridged
         } catch {
           // Fall through to standard native-Error wrapping so GError.from() stays total

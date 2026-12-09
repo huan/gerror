@@ -133,6 +133,17 @@ describe('GError', () => {
     assert.equal(GError.isGError(sub), true)
     assert.equal(sub.code, Code.NotFound)
     assert.equal(sub.toData().code, Code.NotFound)
+    // Class-field initializers overwrite descriptors as writable; prefer super(msg, { code })
+    assert.doesNotThrow(() => {
+      ;(sub as { code: Code }).code = Code.Internal
+    })
+
+    class InvalidCodeSubError extends GError {
+      override readonly code = 0 as Code
+    }
+    const invalidSub = new InvalidCodeSubError('bad')
+    assert.throws(() => invalidSub.toData(), TypeError)
+    assert.throws(() => invalidSub.toJSON(), TypeError)
 
     class SuperNotFoundError extends GError {
       constructor(msg: string) {

@@ -470,4 +470,52 @@ describe('GError', () => {
       { typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' },
     ])
   })
+
+  it('counts details.length after detailPolicy filtering when replacing info at 32-detail limit', () => {
+    const thirtyTwoDetails = Array.from({ length: 32 }, (_, i) => ({
+      typeUrl: `type.googleapis.com/acme.v1.D${i}`,
+      value: 'AQ==',
+    }))
+    const fullWithInfo = new GError('full-with-info', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'RATE_LIMITED' },
+      details: thirtyTwoDetails,
+    })
+
+    const dropOneAndReplace = (d: { typeUrl: string; value: string }) => {
+      if (d.typeUrl === 'type.googleapis.com/acme.v1.D0') {
+        return undefined
+      }
+      if (d.typeUrl === 'type.googleapis.com/google.rpc.ErrorInfo') {
+        return { typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' }
+      }
+      return d
+    }
+
+    for (const overflow of ['throw', 'degrade'] as const) {
+      const json = fullWithInfo.toJSON({ overflow, detailPolicy: dropOneAndReplace })
+      assert.equal(json.info, undefined)
+      assert.equal(json.details.length, 32)
+      assert.deepEqual(json.details[31], {
+        typeUrl: 'example.com/google.rpc.ErrorInfo',
+        value: 'AQ==',
+      })
+    }
+
+    const keepAllAndReplace = (d: { typeUrl: string; value: string }) => {
+      if (d.typeUrl === 'type.googleapis.com/google.rpc.ErrorInfo') {
+        return { typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' }
+      }
+      return d
+    }
+
+    assert.throws(
+      () => fullWithInfo.toJSON({ overflow: 'throw', detailPolicy: keepAllAndReplace }),
+      RangeError,
+    )
+    const degraded = fullWithInfo.toJSON({ overflow: 'degrade', detailPolicy: keepAllAndReplace })
+    assert.equal(degraded.details.length, 0)
+    assert.equal(degraded.info, undefined)
+    assert.equal(degraded.message, 'full-with-info')
+  })
 })

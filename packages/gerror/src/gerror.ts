@@ -17,6 +17,7 @@ import type {
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
+import { HARD_CAP_MAX_BYTES } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance } from './metadata.ts'
 import { normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
@@ -182,6 +183,9 @@ export class GError extends Error {
   static parse (json: string, options?: ValidationOptions): GError {
     if (typeof json !== 'string') {
       throw new TypeError('GError.parse() requires a JSON string')
+    }
+    if (json.length > HARD_CAP_MAX_BYTES) {
+      throw new RangeError(`GError.parse() input exceeds maximum size (${HARD_CAP_MAX_BYTES} bytes)`)
     }
     return GError.fromData(JSON.parse(json), options)
   }

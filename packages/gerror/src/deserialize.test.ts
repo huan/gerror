@@ -221,5 +221,28 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     // Invalid ValidationOptions throw TypeError / RangeError
     assert.throws(() => GError.fromData(err.toData({ maxNodes: 256 }), null as never), TypeError)
     assert.throws(() => GError.fromJSON(err.toData({ maxNodes: 256 }), { maxNodes: 0 }), RangeError)
+
+    // Pre-parse size guard rejects oversized JSON strings before JSON.parse
+    assert.throws(() => GError.parse('{'.repeat(1_048_577)), RangeError)
+  })
+
+  it('does not leak canonical code as originalCode on GError subclasses and preserves two-hop diagnostics', () => {
+    class PuppetError extends GError {
+      override name = 'PuppetError'
+    }
+    const sub = new PuppetError('puppet down', { code: Code.Unavailable })
+    const subData = sub.toData({ diagnostics: 'include' })
+    assert.equal(subData.diagnostics?.name, 'PuppetError')
+    assert.equal(subData.diagnostics?.originalCode, undefined)
+
+    // Two-hop replay: absent origin diagnostics remain absent; supplied origin diagnostics are preserved
+    const hop1Absent = GError.parse(GError.stringify(new GError('origin', { code: Code.NotFound })))
+    const hop2Absent = GError.parse(JSON.stringify(hop1Absent.toData({ diagnostics: 'include' })))
+    assert.equal(hop2Absent.diagnostics, undefined)
+
+    const originWithDiag = new GError('origin', { code: Code.NotFound }).toData({ diagnostics: 'include' })
+    const hop1With = GError.parse(JSON.stringify(originWithDiag))
+    const hop2With = GError.parse(JSON.stringify(hop1With.toData({ diagnostics: 'include' })))
+    assert.equal(hop2With.diagnostics?.stack, originWithDiag.diagnostics?.stack)
   })
 })

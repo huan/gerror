@@ -1,7 +1,7 @@
 /**
  * Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` conversions.
  *
- * Owns `toStatus`, `fromStatus`, `jsonToStatus`, and `statusToJSON` using
+ * Owns `toStatus`, `fromStatus`, and internal `jsonToStatus` / `statusToJSON` using
  * generated Protobuf-ES v2 schemas (`google.rpc.Status`, `gerror.v1.ErrorContext`,
  * `google.rpc.DebugInfo`) while preserving unknown `Any` detail bytes and
  * third-party `DebugInfo` entries.
@@ -135,6 +135,12 @@ function isCanonicalCode(value: number): value is Code {
 }
 
 function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
+  if (data.version !== 1) {
+    throw new TypeError(`Unsupported GErrorJSON version: ${String(data.version)}`)
+  }
+  if (!isCanonicalCode(data.code)) {
+    throw new TypeError(`Invalid GErrorJSON code: ${String(data.code)}`)
+  }
   const details = data.details.map((detail) => {
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
       throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')

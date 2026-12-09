@@ -648,5 +648,19 @@ describe('gerror-protobuf', () => {
       kind: 'omitted',
       reason: 'size-limit',
     })
+
+    // Subclass overriding toJSON() cannot bypass encoder version/code validation
+    class BadCodeSubclass extends GError {
+      override toJSON() {
+        return { version: 1 as const, code: 0 as never, message: 'ok', details: [] }
+      }
+    }
+    class BadVersionSubclass extends GError {
+      override toJSON() {
+        return { version: 2 as never, code: Code.Internal, message: 'v2', details: [] }
+      }
+    }
+    assert.throws(() => toStatus(new BadCodeSubclass('x')), TypeError)
+    assert.throws(() => toStatus(new BadVersionSubclass('x')), TypeError)
   })
 })

@@ -2,7 +2,7 @@
 
 ## 1. Default Disclosure Policy
 
-- `toJSON()` and `toJSON()` default to `{ diagnostics: 'omit', cause: 'include' }`.
+- `toJSON()` defaults to `{ diagnostics: 'omit', cause: 'include' }`.
 - `toStatus()` and `toConnectError()` default to `{ diagnostics: 'omit', cause: 'redact' }`, emitting `{ kind: 'omitted', reason: 'redacted' }` on the wire unless `{ cause: 'include' }` is explicitly passed.
 - `ErrorDiagnostics` (`name`, `stack`, `originalCode`) are omitted recursively across `cause` and `errors` unless `{ diagnostics: 'include' }` is explicitly passed.
 - **Important:** Default diagnostic/cause redaction does not sanitize `message`, `errors[].message` (which follows the same caller-owned rule as `message`), or opaque `details` (nor `value` causes when opted in). Applications must still sanitize or apply `detailPolicy` before crossing trust boundaries.

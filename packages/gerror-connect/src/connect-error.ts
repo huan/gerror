@@ -227,21 +227,24 @@ function fromConnectErrorInternal(
     throw err
   }
 
-  if (includeLocalCause && error.cause !== undefined) {
+  if (includeLocalCause) {
     const data = gerror.toJSON({ diagnostics: 'include', overflow: 'throw' })
     if (data.cause === undefined) {
-      if (data.errors === undefined && data.diagnostics === undefined) {
-        return new GError(gerror.message, {
-          code: gerror.code,
-          details: gerror.details,
-          cause: error.cause,
+      const localCause = error.cause
+      if (localCause !== undefined) {
+        if (data.errors === undefined && data.diagnostics === undefined) {
+          return new GError(gerror.message, {
+            code: gerror.code,
+            details: gerror.details,
+            cause: localCause,
+          })
+        }
+        const causeData = GError.from(localCause).toJSON({ diagnostics: 'include' })
+        return GError.fromJSON({
+          ...data,
+          cause: { kind: 'error', error: causeData },
         })
       }
-      const causeData = GError.from(error.cause).toJSON({ diagnostics: 'include' })
-      return GError.fromJSON({
-        ...data,
-        cause: { kind: 'error', error: causeData },
-      })
     }
   }
   return gerror

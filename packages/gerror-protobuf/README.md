@@ -90,6 +90,18 @@ const restored = fromStatus(fromJson(StatusSchema, json, { registry }))
 console.log(restored.code === Code.PermissionDenied) // true
 ```
 
+### 4. Encoding from an Existing `GErrorJSON` Snapshot
+
+If you have a persisted `GErrorJSON` snapshot, restore it with `GError.fromJSON()` first and opt in explicitly if you want verbatim cause, diagnostics, and strict overflow behavior:
+
+```ts
+const status = toStatus(GError.fromJSON(snapshot), {
+  cause: 'include',
+  diagnostics: 'include',
+  overflow: 'throw',
+})
+```
+
 ## Documentation
 
 See the [root repository](https://github.com/huan/gerror#readme) for full architecture, security policy, and examples.

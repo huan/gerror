@@ -2,7 +2,7 @@
 
 **Native by behavior. Standard by semantics. Portable by representation. Serializable by design.**
 
-Zero-dependency universal error core for ECMAScript and WinterTC runtimes (Node.js >= 26, Deno, and modern browsers).
+Zero-dependency universal error core for ECMAScript and WinterTC runtimes (Node.js >= 24, Deno, and modern browsers).
 
 ## Installation
 

@@ -39,15 +39,27 @@ jobs:
           node --input-type=module -e '
             import assert from "node:assert/strict"
             import { readFileSync } from "node:fs"
-            const versions = ["gerror", "gerror-protobuf", "gerror-connect"].map((pkg) => ({
+            const manifests = ["gerror", "gerror-protobuf", "gerror-connect"].map((pkg) => ({
               pkg,
-              version: JSON.parse(readFileSync(`packages/${pkg}/package.json`, "utf8")).version,
+              manifest: JSON.parse(readFileSync(`packages/${pkg}/package.json`, "utf8")),
             }))
-            const expected = versions[0].version
-            for (const entry of versions) {
-              assert.equal(entry.version, expected, `Expected lockstep version ${expected}, got ${entry.pkg}@${entry.version}`)
+            const expected = manifests[0].manifest.version
+            const expectedPeerRange = `^${expected}`
+            const internalDeps = ["gerror", "gerror-protobuf"]
+            for (const { pkg, manifest } of manifests) {
+              assert.equal(manifest.version, expected, `Expected lockstep version ${expected}, got ${pkg}@${manifest.version}`)
+              for (const dep of internalDeps) {
+                const actualRange = manifest.peerDependencies?.[dep]
+                if (actualRange !== undefined) {
+                  assert.equal(
+                    actualRange,
+                    expectedPeerRange,
+                    `Expected ${pkg} peerDependencies.${dep} to equal ${expectedPeerRange}, got ${actualRange}`,
+                  )
+                }
+              }
             }
-            console.log(`Verified lockstep version: ${expected}`)
+            console.log(`Verified lockstep version and internal peer ranges: ${expected}`)
           '
 
       - name: Build & Lint

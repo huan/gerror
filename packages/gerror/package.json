@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/mod.d.ts",
       "import": "./dist/mod.js"
+    },
+    "./limits": {
+      "types": "./dist/limits-export.d.ts",
+      "import": "./dist/limits-export.js"
     }
   },
   "types": "./dist/mod.d.ts",

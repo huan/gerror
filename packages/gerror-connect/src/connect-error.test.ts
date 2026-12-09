@@ -5,11 +5,28 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { create, toBinary } from '@bufbuild/protobuf'
+import { create, createRegistry, toBinary } from '@bufbuild/protobuf'
 import { file_google_protobuf_empty } from '@bufbuild/protobuf/wkt'
-import { Code as ConnectCode, ConnectError, createClient, createRouterTransport } from '@connectrpc/connect'
+import {
+  Code as ConnectCode,
+  ConnectError,
+  createClient,
+  createConnectRouter,
+  createRouterTransport,
+} from '@connectrpc/connect'
+import { createUniversalHandlerClient } from '@connectrpc/connect/protocol'
+import { createTransport as createConnectTransport } from '@connectrpc/connect/protocol-connect'
+import { createTransport as createGrpcTransport } from '@connectrpc/connect/protocol-grpc'
+import { createTransport as createGrpcWebTransport } from '@connectrpc/connect/protocol-grpc-web'
 import { Code, GError } from 'gerror'
-import { ErrorInfoSchema, fromStatus, RetryInfoSchema, StatusSchema, toStatus } from 'gerror-protobuf'
+import {
+  ErrorInfoSchema,
+  fromStatus,
+  packDetail,
+  RetryInfoSchema,
+  StatusSchema,
+  toStatus,
+} from 'gerror-protobuf'
 
 import { fromConnectError, toConnectError } from './mod.ts'
 
@@ -208,5 +225,160 @@ describe('gerror-connect', () => {
     const restoredAgg = fromConnectError(aggConnect)
     assert.equal(restoredAgg.toData().errors?.length, 1)
     assert.equal((restoredAgg.cause as GError).message, 'local agg cause')
+  })
+
+  it('supports passing a custom Registry in toConnectError() options without dropping ErrorContext', () => {
+    const customRegistry = createRegistry(file_google_protobuf_empty)
+    const err = new GError('custom registry', {
+      code: Code.InvalidArgument,
+      cause: { field: 'email' },
+    })
+    const connectErr = toConnectError(err, { registry: customRegistry })
+    const restored = fromConnectError(connectErr)
+    assert.equal(restored.code, Code.InvalidArgument)
+    assert.equal(restored.message, 'custom registry')
+    assert.deepEqual(restored.cause, { field: 'email' })
+  })
+
+  it('forwards unregistered unknown Any detail bytes across ConnectRPC wire hops', async () => {
+    const emptySchema = file_google_protobuf_empty.messages[0]!
+    const hopMethod: Record<string, unknown> = {
+      kind: 'rpc' as const,
+      name: 'FailUnknown',
+      localName: 'failUnknown',
+      methodKind: 'unary' as const,
+      input: emptySchema,
+      output: emptySchema,
+    }
+    const svc = {
+      kind: 'service' as const,
+      typeName: 'gerror.test.v1.UnknownDetailService',
+      name: 'UnknownDetailService',
+      methods: [hopMethod],
+      method: { failUnknown: hopMethod },
+    }
+    hopMethod['parent'] = svc
+
+    const origin = new GError('gateway fail', {
+      code: Code.Unavailable,
+      details: [
+        { typeUrl: 'type.googleapis.com/acme.CustomFirst', value: 'AQI=' },
+        packDetail(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' }),
+        { typeUrl: 'type.googleapis.com/acme.CustomLast', value: 'BAM=' },
+      ],
+    })
+
+    const hop1Transport = createRouterTransport(({ service }) => {
+      service(svc as never, {
+        async failUnknown () {
+          throw toConnectError(origin)
+        },
+      })
+    })
+    const hop1Client = createClient(svc as never, hop1Transport) as {
+      failUnknown: (req: Record<string, never>) => Promise<unknown>
+    }
+
+    const hop2Transport = createRouterTransport(({ service }) => {
+      service(svc as never, {
+        async failUnknown () {
+          try {
+            await hop1Client.failUnknown({})
+          } catch (err) {
+            throw toConnectError(fromConnectError(err as ConnectError))
+          }
+          return {}
+        },
+      })
+    })
+    const hop2Client = createClient(svc as never, hop2Transport) as {
+      failUnknown: (req: Record<string, never>) => Promise<unknown>
+    }
+
+    await assert.rejects(
+      () => hop2Client.failUnknown({}),
+      (err: unknown) => {
+        const gerr = fromConnectError(err as ConnectError)
+        assert.equal(gerr.code, Code.Unavailable)
+        assert.deepEqual(
+          gerr.details.map((d) => d.typeUrl),
+          [
+            'type.googleapis.com/acme.CustomFirst',
+            `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+            'type.googleapis.com/acme.CustomLast',
+          ],
+        )
+        return true
+      },
+    )
+
+    // Parametrized across Connect, gRPC, and gRPC-Web protocols
+    const protocols = [
+      { name: 'connect', createTransport: createConnectTransport },
+      { name: 'grpc', createTransport: createGrpcTransport },
+      { name: 'grpc-web', createTransport: createGrpcWebTransport },
+    ] as const
+    for (const proto of protocols) {
+      const router1 = createConnectRouter({ connect: true, grpc: true, grpcWeb: true })
+      router1.service(svc as never, {
+        async failUnknown () {
+          throw toConnectError(origin)
+        },
+      })
+      const baseTransportOpts = {
+        baseUrl: 'http://in-memory.local',
+        useBinaryFormat: true,
+        interceptors: [],
+        acceptCompression: [],
+        sendCompression: null,
+        compressMinBytes: 1024,
+        readMaxBytes: 0xffffffff,
+        writeMaxBytes: 0xffffffff,
+      }
+      const transport1 = proto.createTransport({
+        ...baseTransportOpts,
+        httpClient: createUniversalHandlerClient(router1.handlers),
+      })
+      const client1 = createClient(svc as never, transport1) as {
+        failUnknown: (req: Record<string, never>) => Promise<unknown>
+      }
+
+      const router2 = createConnectRouter({ connect: true, grpc: true, grpcWeb: true })
+      router2.service(svc as never, {
+        async failUnknown () {
+          try {
+            await client1.failUnknown({})
+          } catch (err) {
+            throw toConnectError(fromConnectError(err as ConnectError))
+          }
+          return {}
+        },
+      })
+      const transport2 = proto.createTransport({
+        ...baseTransportOpts,
+        httpClient: createUniversalHandlerClient(router2.handlers),
+      })
+      const client2 = createClient(svc as never, transport2) as {
+        failUnknown: (req: Record<string, never>) => Promise<unknown>
+      }
+
+      await assert.rejects(
+        () => client2.failUnknown({}),
+        (err: unknown) => {
+          const gerr = fromConnectError(err as ConnectError)
+          assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
+          assert.deepEqual(
+            gerr.details.map((d) => d.typeUrl),
+            [
+              'type.googleapis.com/acme.CustomFirst',
+              `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+              'type.googleapis.com/acme.CustomLast',
+            ],
+            `${proto.name} detail order`,
+          )
+          return true
+        },
+      )
+    }
   })
 })

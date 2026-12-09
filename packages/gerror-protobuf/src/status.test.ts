@@ -14,12 +14,15 @@ import {
   dataToStatus,
   DebugInfoSchema,
   ErrorContextSchema,
+  errorInfo,
   ErrorInfoSchema,
   fromStatus,
+  packDetail,
   RetryInfoSchema,
   StatusSchema,
   statusToData,
   toStatus,
+  unpackDetail,
 } from './mod.ts'
 
 describe('gerror-protobuf', () => {
@@ -276,13 +279,16 @@ describe('gerror-protobuf', () => {
 
     // Exceed node budget (128) on Status decoding
     const wideList = Array.from({ length: 130 }, (_, i) => i)
-    const wideStatus = dataToStatus({
-      version: 1,
-      code: Code.Unknown,
-      message: 'wide',
-      details: [],
-      cause: { kind: 'value', value: wideList },
-    })
+    const wideStatus = dataToStatus(
+      {
+        version: 1,
+        code: Code.Unknown,
+        message: 'wide',
+        details: [],
+        cause: { kind: 'value', value: wideList },
+      },
+      { maxNodes: 256 },
+    )
     assert.throws(() => statusToData(wideStatus), RangeError)
 
     // Enforce message, detail count, detail bytes, and typeUrl limits on statusToData
@@ -394,5 +400,154 @@ describe('gerror-protobuf', () => {
       cause: { kind: 'value', value: { ok: true } },
     })
     assert.equal(statusToData(fullDetailsStatus).details.length, 32)
+  })
+
+  it('packs and unpacks typed details via packDetail() / unpackDetail() and enforces encode budgets', () => {
+    const packed = packDetail(ErrorInfoSchema, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(packed.typeUrl, `type.googleapis.com/${ErrorInfoSchema.typeName}`)
+    const unpacked = unpackDetail(packed, ErrorInfoSchema)
+    assert.equal(unpacked?.domain, 'wechaty.dev')
+    assert.equal(unpacked?.reason, 'PUPPET_NOT_READY')
+    assert.equal(
+      unpackDetail({ ...packed, typeUrl: `https://example.com/${ErrorInfoSchema.typeName}` }, ErrorInfoSchema)
+        ?.reason,
+      'PUPPET_NOT_READY',
+    )
+    assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)
+
+    const withInfo = new GError('not ready', {
+      code: Code.FailedPrecondition,
+      details: [packed],
+    })
+    assert.equal(errorInfo(withInfo)?.reason, 'PUPPET_NOT_READY')
+    assert.equal(errorInfo(withInfo.toData())?.domain, 'wechaty.dev')
+    assert.equal(errorInfo(new GError('no info')), undefined)
+
+    // Oversized DebugInfo stack rejected by statusToData()
+    const hugeDebugStatus = create(StatusSchema, {
+      code: Code.Internal,
+      message: 'huge stack',
+      details: [
+        anyPack(
+          DebugInfoSchema,
+          create(DebugInfoSchema, {
+            detail: 'gerror.v1.stack',
+            stackEntries: ['s'.repeat(16_385)],
+          }),
+        ),
+      ],
+    })
+    assert.throws(() => statusToData(hugeDebugStatus), RangeError)
+
+    // Oversized typeUrl / detail bytes / node budget rejected by dataToStatus()
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.Unknown,
+          message: 'bad url',
+          details: [{ typeUrl: 'a'.repeat(513), value: '' }],
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.Unknown,
+          message: 'huge detail',
+          details: [{ typeUrl: 'type.googleapis.com/acme.v1.Big', value: 'AAAA'.repeat(5500) }],
+        }),
+      RangeError,
+    )
+    let deepCause: GErrorData = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
+    for (let i = 0; i < 4; i += 1) {
+      deepCause = {
+        version: 1,
+        code: Code.Unknown,
+        message: `n-${i}`,
+        details: [],
+        errors: Array.from({ length: 32 }, () => ({
+          version: 1,
+          code: Code.Unknown,
+          message: 'm',
+          details: [],
+        })),
+        cause: { kind: 'error', error: deepCause },
+      }
+    }
+    assert.throws(() => dataToStatus(deepCause), RangeError)
+
+    // Oversized stack rejected by dataToStatus()
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.Internal,
+          message: 'huge stack',
+          details: [],
+          diagnostics: { stack: 's'.repeat(16_385) },
+        }),
+      RangeError,
+    )
+
+    // Shared node budget across root error + value cause array (1 + 1 + 126 = 128 passes; 127th fails)
+    const ok126 = Array.from({ length: 126 }, (_, i) => i)
+    const okStatus = dataToStatus({
+      version: 1,
+      code: Code.InvalidArgument,
+      message: '128 nodes',
+      details: [],
+      cause: { kind: 'value', value: ok126 },
+    })
+    assert.equal(statusToData(okStatus).code, Code.InvalidArgument)
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.InvalidArgument,
+          message: '129 nodes',
+          details: [],
+          cause: { kind: 'value', value: Array.from({ length: 127 }, (_, i) => i) },
+        }),
+      RangeError,
+    )
+
+    // Raised budget threading across toStatus() and fromStatus()
+    const wideErr = new GError('wide', {
+      code: Code.InvalidArgument,
+      cause: Array.from({ length: 200 }, (_, i) => i),
+    })
+    const wideStatus = toStatus(wideErr, { maxNodes: 512 })
+    const wideRestored = fromStatus(wideStatus, { maxNodes: 512 })
+    assert.equal((wideRestored.cause as number[]).length, 200)
+    assert.throws(() => fromStatus(wideStatus, { maxNodes: 0 }), RangeError)
+    assert.throws(() => fromStatus(wideStatus, { maxNodes: 1.5 }), TypeError)
+
+    // maxBytes budget enforced by dataToStatus()
+    assert.throws(
+      () =>
+        dataToStatus(
+          {
+            version: 1,
+            code: Code.Unknown,
+            message: 'x'.repeat(100),
+            details: [],
+          },
+          { maxBytes: 64 },
+        ),
+      RangeError,
+    )
+
+    // Small maxBytes (512) allows Status whose ErrorContext wire bytes (~1.1 KB) exceed JSON size (284 B)
+    const compactCause = Array.from({ length: 100 }, () => 0)
+    const compactErr = new GError('x', { code: Code.Unknown, cause: compactCause })
+    const compactOpts = { maxBytes: 512 }
+    const compactRestored = fromStatus(toStatus(compactErr, compactOpts), compactOpts)
+    assert.deepEqual(compactRestored.cause, compactCause)
   })
 })

@@ -202,7 +202,7 @@ function buildDiagnostics (err: Error): ErrorDiagnostics | undefined {
       : undefined
   const rawCode = (err as { code?: unknown }).code
   const originalCode =
-    err.name !== 'GError' &&
+    !isBrandedGError(err) &&
     (typeof rawCode === 'string' || (typeof rawCode === 'number' && Number.isFinite(rawCode)))
       ? rawCode
       : undefined
@@ -232,6 +232,7 @@ function serializeErrorNode (
   err: Error,
   depth: number,
   ctx: SerializeContext,
+  skipDiagnostics = false,
 ): GErrorData {
   ctx.remainingNodes -= 1
   if (ctx.remainingNodes < 0) {
@@ -262,7 +263,7 @@ function serializeErrorNode (
     }
 
     const diagnostics =
-      ctx.policy.diagnostics === 'include'
+      !skipDiagnostics && ctx.policy.diagnostics === 'include'
         ? buildDiagnostics(err)
         : undefined
 
@@ -295,7 +296,7 @@ function serializeErrorNode (
           errors.push(serializeErrorNode(member, depth + 1, ctx))
         } else {
           const fallbackMsg = typeof member === 'string' ? member : 'Unknown error'
-          errors.push(serializeErrorNode(new Error(fallbackMsg), depth + 1, ctx))
+          errors.push(serializeErrorNode(new Error(fallbackMsg), depth + 1, ctx, true))
         }
       }
     }

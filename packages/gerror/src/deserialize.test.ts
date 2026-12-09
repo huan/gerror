@@ -195,4 +195,60 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
       RangeError,
     )
   })
+
+  it('returns undefined from err.diagnostics when fromData() input omitted diagnostics', () => {
+    const err = new GError('local fail', { code: Code.NotFound })
+    const restored = GError.fromData(err.toData())
+    assert.equal(restored.diagnostics, undefined)
+    assert.equal(restored.toData({ diagnostics: 'include' }).diagnostics, undefined)
+  })
+
+  it('supports bounded ValidationOptions overrides on fromData(), fromJSON(), and parse()', () => {
+    const wideArray = Array.from({ length: 140 }, (_, i) => i)
+    const err = new GError('wide payload', {
+      code: Code.InvalidArgument,
+      cause: wideArray,
+    })
+    const json = GError.stringify(err, { maxNodes: 256 })
+
+    // Default budget (128 nodes) rejects it
+    assert.throws(() => GError.parse(json), RangeError)
+
+    // Raised budget (clamped to HARD_CAP) succeeds
+    const restored = GError.parse(json, { maxNodes: 256 })
+    assert.deepEqual(restored.cause, wideArray)
+
+    // Invalid ValidationOptions throw TypeError / RangeError
+    assert.throws(() => GError.fromData(err.toData({ maxNodes: 256 }), null as never), TypeError)
+    assert.throws(() => GError.fromJSON(err.toData({ maxNodes: 256 }), { maxNodes: 0 }), RangeError)
+
+    // Pre-parse size guard rejects oversized JSON strings before JSON.parse
+    assert.throws(() => GError.parse('{'.repeat(1_048_577)), RangeError)
+  })
+
+  it('does not leak canonical code as originalCode on GError subclasses and preserves two-hop diagnostics', () => {
+    class PuppetError extends GError {
+      override name = 'PuppetError'
+    }
+    const sub = new PuppetError('puppet down', { code: Code.Unavailable })
+    const subData = sub.toData({ diagnostics: 'include' })
+    assert.equal(subData.diagnostics?.name, 'PuppetError')
+    assert.equal(subData.diagnostics?.originalCode, undefined)
+
+    // Two-hop replay: absent origin diagnostics remain absent; supplied origin diagnostics are preserved
+    const hop1Absent = GError.parse(GError.stringify(new GError('origin', { code: Code.NotFound })))
+    const hop2Absent = GError.parse(JSON.stringify(hop1Absent.toData({ diagnostics: 'include' })))
+    assert.equal(hop2Absent.diagnostics, undefined)
+
+    const originWithDiag = new GError('origin', { code: Code.NotFound }).toData({ diagnostics: 'include' })
+    const hop1With = GError.parse(JSON.stringify(originWithDiag))
+    const hop2With = GError.parse(JSON.stringify(hop1With.toData({ diagnostics: 'include' })))
+    assert.equal(hop2With.diagnostics?.stack, originWithDiag.diagnostics?.stack)
+
+    // Normalized non-Error aggregate members do not emit a synthetic origin stack
+    const normAgg = GError.from(new AggregateError(['offline'], 'agg'))
+    const normAggData = normAgg.toData({ diagnostics: 'include' })
+    assert.equal(normAggData.errors?.[0]?.message, 'offline')
+    assert.equal(normAggData.errors?.[0]?.diagnostics, undefined)
+  })
 })

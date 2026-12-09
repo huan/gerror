@@ -10,12 +10,15 @@
 import { assertCode, Code } from './code.ts'
 import type {
   ErrorDetail,
+  ErrorDiagnostics,
   GErrorData,
   GErrorOptions,
   SerializationOptions,
+  ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
-import { markGErrorInstance } from './metadata.ts'
+import { HARD_CAP_MAX_BYTES } from './limits.ts'
+import { getGErrorMetadata, markGErrorInstance } from './metadata.ts'
 import { normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
 
@@ -88,13 +91,38 @@ export class GError extends Error {
       hasCause ? { cause: options.cause } : undefined,
     )
 
-    this.name = 'GError'
     this.code =
       options?.code === undefined
         ? Code.Unknown
         : assertCode(options.code)
     this.details = copyDetails(options?.details)
     markGErrorInstance(this)
+  }
+
+  /**
+   * Read-only view of aggregate member errors when normalized from an
+   * `AggregateError` or deserialized from `GErrorData.errors`.
+   */
+  get errors (): readonly Error[] | undefined {
+    const stored = getGErrorMetadata(this)?.errors
+    return stored !== undefined ? Object.freeze([...stored]) : undefined
+  }
+
+  /**
+   * Read-only view of original or remote diagnostic metadata (`name`, `stack`,
+   * `originalCode`) when captured by `GError.from()` or `GError.fromData()`.
+   */
+  get diagnostics (): ErrorDiagnostics | undefined {
+    const stored = getGErrorMetadata(this)?.diagnostics
+    if (
+      stored === undefined ||
+      (stored.name === undefined &&
+        stored.stack === undefined &&
+        stored.originalCode === undefined)
+    ) {
+      return undefined
+    }
+    return Object.freeze({ ...stored })
   }
 
   /**
@@ -130,18 +158,19 @@ export class GError extends Error {
    * @throws {TypeError} On invalid schema, version, `Code`, or Base64.
    * @throws {RangeError} When depth, node, detail, or byte limits are exceeded.
    */
-  static fromData (data: unknown): GError {
+  static fromData (data: unknown, options?: ValidationOptions): GError {
     return deserializeGError(
       data,
-      (message, options) => new GError(message, options),
+      (message, opts) => new GError(message, opts),
+      options,
     )
   }
 
   /**
    * Alias for `GError.fromData()`.
    */
-  static fromJSON (data: unknown): GError {
-    return GError.fromData(data)
+  static fromJSON (data: unknown, options?: ValidationOptions): GError {
+    return GError.fromData(data, options)
   }
 
   /**
@@ -151,19 +180,22 @@ export class GError extends Error {
    * @throws {SyntaxError} When `json` is not valid JSON.
    * @throws {RangeError} When resource budgets are exceeded.
    */
-  static parse (json: string): GError {
+  static parse (json: string, options?: ValidationOptions): GError {
     if (typeof json !== 'string') {
       throw new TypeError('GError.parse() requires a JSON string')
     }
-    return GError.fromData(JSON.parse(json))
+    if (json.length > HARD_CAP_MAX_BYTES) {
+      throw new RangeError(`GError.parse() input exceeds maximum size (${HARD_CAP_MAX_BYTES} bytes)`)
+    }
+    return GError.fromData(JSON.parse(json), options)
   }
 
   /**
-   * Normalizes `value` to a `GError` and serializes it with the default
-   * safe disclosure policy (`diagnostics: 'omit'`).
+   * Normalizes `value` to a `GError` and serializes it under `options`
+   * (defaults to `diagnostics: 'omit'`).
    */
-  static stringify (value: unknown): string {
-    return JSON.stringify(GError.from(value).toData())
+  static stringify (value: unknown, options?: SerializationOptions): string {
+    return JSON.stringify(GError.from(value).toData(options))
   }
 
   /**
@@ -183,3 +215,10 @@ export class GError extends Error {
     return this.toData()
   }
 }
+
+Object.defineProperty(GError.prototype, 'name', {
+  value: 'GError',
+  writable: true,
+  enumerable: false,
+  configurable: true,
+})

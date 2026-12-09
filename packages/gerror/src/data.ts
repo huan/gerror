@@ -90,3 +90,13 @@ export interface SerializationOptions {
   readonly maxBytes?: number
   readonly detailPolicy?: (detail: ErrorDetail) => ErrorDetail | undefined
 }
+
+/**
+ * Resource budget options accepted by `GError.fromData()`, `GError.fromJSON()`,
+ * and `GError.parse()` (clamped to hard caps).
+ */
+export interface ValidationOptions {
+  readonly maxDepth?: number
+  readonly maxNodes?: number
+  readonly maxBytes?: number
+}

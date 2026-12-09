@@ -6,7 +6,7 @@
  * validation. Zero runtime dependencies; universal WinterTC.
  */
 
-import type { ErrorDetail, SerializationOptions } from './data.ts'
+import type { ErrorDetail, SerializationOptions, ValidationOptions } from './data.ts'
 
 export const DEFAULT_MAX_DEPTH = 8
 export const DEFAULT_MAX_NODES = 128
@@ -95,17 +95,65 @@ function resolveLimit (
   defaultValue: number,
   hardCap: number,
   name: string,
+  optionGroup = 'SerializationOptions',
 ): number {
   if (value === undefined) {
     return defaultValue
   }
   if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new TypeError(`SerializationOptions.${name} must be a finite integer`)
+    throw new TypeError(`${optionGroup}.${name} must be a finite integer`)
   }
   if (value <= 0) {
-    throw new RangeError(`SerializationOptions.${name} must be a positive integer`)
+    throw new RangeError(`${optionGroup}.${name} must be a positive integer`)
   }
   return Math.min(value, hardCap)
+}
+
+export interface ResolvedValidationPolicy {
+  readonly maxDepth: number
+  readonly maxNodes: number
+  readonly maxBytes: number
+}
+
+/**
+ * Resolves and validates `ValidationOptions` into a bounded budget policy.
+ */
+export function resolveValidationPolicy (
+  options?: ValidationOptions,
+): ResolvedValidationPolicy {
+  if (options === undefined) {
+    return {
+      maxDepth: DEFAULT_MAX_DEPTH,
+      maxNodes: DEFAULT_MAX_NODES,
+      maxBytes: DEFAULT_MAX_BYTES,
+    }
+  }
+  if (typeof options !== 'object' || options === null) {
+    throw new TypeError('ValidationOptions must be an object')
+  }
+  return {
+    maxDepth: resolveLimit(
+      options.maxDepth,
+      DEFAULT_MAX_DEPTH,
+      HARD_CAP_MAX_DEPTH,
+      'maxDepth',
+      'ValidationOptions',
+    ),
+    maxNodes: resolveLimit(
+      options.maxNodes,
+      DEFAULT_MAX_NODES,
+      HARD_CAP_MAX_NODES,
+      'maxNodes',
+      'ValidationOptions',
+    ),
+    maxBytes: resolveLimit(
+      options.maxBytes,
+      DEFAULT_MAX_BYTES,
+      HARD_CAP_MAX_BYTES,
+      'maxBytes',
+      'ValidationOptions',
+    ),
+  }
 }
 
 /**

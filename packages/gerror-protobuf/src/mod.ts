@@ -37,6 +37,7 @@ export {
   type RetryInfo,
 } from './generated/google/rpc/error_details_pb.ts'
 export { StatusSchema, type Status } from './generated/google/rpc/status_pb.ts'
+export { errorInfo, packDetail, unpackDetail } from './details.ts'
 export { createGErrorRegistry } from './registry.ts'
 export {
   dataToStatus,

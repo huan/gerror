@@ -6,7 +6,14 @@
  * and bounded `JsonValue` <-> `google.protobuf.Value` conversion.
  */
 
-import { create } from '@bufbuild/protobuf'
+import {
+  create,
+  type DescMessage,
+  fromBinary,
+  type MessageInitShape,
+  type MessageShape,
+  toBinary,
+} from '@bufbuild/protobuf'
 import {
   type Any,
   AnySchema,
@@ -18,7 +25,8 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import type { ErrorDetail, JsonValue } from 'gerror'
+import type { ErrorDetail, GError, GErrorData, JsonValue } from 'gerror'
+import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
@@ -114,14 +122,64 @@ export function anyToDetail (any: Any): ErrorDetail {
 }
 
 /**
+ * Packs a Protobuf-ES v2 message into a canonical `ErrorDetail` (`typeUrl` +
+ * RFC 4648 standard Base64 `value`).
+ */
+export function packDetail<Desc extends DescMessage> (
+  schema: Desc,
+  value: MessageInitShape<Desc>,
+): ErrorDetail {
+  const msg = create(schema, value)
+  return {
+    typeUrl: `type.googleapis.com/${schema.typeName}`,
+    value: bytesToBase64(toBinary(schema, msg)),
+  }
+}
+
+/**
+ * Unpacks a canonical `ErrorDetail` into a Protobuf-ES v2 message when
+ * `detail.typeUrl` matches `schema`. Returns `undefined` otherwise.
+ */
+export function unpackDetail<Desc extends DescMessage> (
+  detail: ErrorDetail,
+  schema: Desc,
+): MessageShape<Desc> | undefined {
+  const slashIdx = detail.typeUrl.lastIndexOf('/')
+  const typeName = slashIdx >= 0 ? detail.typeUrl.slice(slashIdx + 1) : detail.typeUrl
+  if (typeName !== schema.typeName) {
+    return undefined
+  }
+  return fromBinary(schema, base64ToBytes(detail.value))
+}
+
+/**
+ * Extracts and unpacks the first `google.rpc.ErrorInfo` detail from a `GError`
+ * or `GErrorData`, returning `undefined` when none is present.
+ */
+export function errorInfo (error: GError | GErrorData): ErrorInfo | undefined {
+  for (const detail of error.details) {
+    const unpacked = unpackDetail(detail, ErrorInfoSchema)
+    if (unpacked !== undefined) {
+      return unpacked
+    }
+  }
+  return undefined
+}
+
+/**
  * Converts a `JsonValue` into a `google.protobuf.Value`, rejecting nonfinite
  * numbers and normalizing `-0` to `0`.
  */
 export function jsonToProtoValue (
   raw: JsonValue,
   depth = 0,
+  budget: { remainingNodes: number } = { remainingNodes: 128 },
   maxDepth = 8,
 ): Value {
+  budget.remainingNodes -= 1
+  if (budget.remainingNodes < 0) {
+    throw new RangeError('Value cause exceeds maximum node budget')
+  }
   if (depth > maxDepth) {
     throw new RangeError(`Value cause exceeds maximum depth (${maxDepth})`)
   }
@@ -144,7 +202,7 @@ export function jsonToProtoValue (
   }
   if (Array.isArray(raw)) {
     const list: ListValue = create(ListValueSchema, {
-      values: raw.map((item) => jsonToProtoValue(item, depth + 1, maxDepth)),
+      values: raw.map((item) => jsonToProtoValue(item, depth + 1, budget, maxDepth)),
     })
     return create(ValueSchema, { kind: { case: 'listValue', value: list } })
   }
@@ -153,7 +211,7 @@ export function jsonToProtoValue (
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       throw new TypeError(`Disallowed key "${key}" in Value cause`)
     }
-    fields[key] = jsonToProtoValue((raw as Record<string, JsonValue>)[key]!, depth + 1, maxDepth)
+    fields[key] = jsonToProtoValue((raw as Record<string, JsonValue>)[key]!, depth + 1, budget, maxDepth)
   }
   const struct: Struct = create(StructSchema, { fields })
   return create(ValueSchema, { kind: { case: 'structValue', value: struct } })

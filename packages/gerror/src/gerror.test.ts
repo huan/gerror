@@ -88,4 +88,23 @@ describe('GError', () => {
   it('exports only GError and Code at runtime from mod.ts', () => {
     assert.deepEqual(Object.keys(mod).sort(), ['Code', 'GError'])
   })
+
+  it('keeps name non-enumerable on prototype and exposes read-only errors and diagnostics getters', () => {
+    const plain = new GError('plain')
+    assert.equal(plain.name, 'GError')
+    assert.equal(Object.keys(plain).includes('name'), false)
+    assert.equal(plain.errors, undefined)
+    assert.equal(plain.diagnostics, undefined)
+
+    const agg = new AggregateError([new Error('a'), new Error('b')], 'agg')
+    const normalized = GError.from(agg)
+    assert.equal(normalized.errors?.length, 2)
+    assert.equal(Object.isFrozen(normalized.errors), true)
+    assert.equal(normalized.diagnostics?.name, 'AggregateError')
+    assert.equal(Object.isFrozen(normalized.diagnostics), true)
+
+    const json = GError.stringify(normalized, { diagnostics: 'include' })
+    const parsed = JSON.parse(json) as { diagnostics?: { name?: string } }
+    assert.equal(parsed.diagnostics?.name, 'AggregateError')
+  })
 })

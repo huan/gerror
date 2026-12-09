@@ -5,4 +5,8 @@
  * interoperability without coupling `gerror` core to ConnectRPC.
  */
 
-export { fromConnectError, toConnectError } from './connect-error.ts'
+export {
+  type ConnectErrorOptions,
+  fromConnectError,
+  toConnectError,
+} from './connect-error.ts'

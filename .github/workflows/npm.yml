@@ -71,8 +71,6 @@ jobs:
 
       - name: Publish workspace packages
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           for pkg in gerror gerror-protobuf gerror-connect; do
             manifest="packages/$pkg/package.json"
@@ -105,13 +103,28 @@ jobs:
 
             echo "Publishing $name@$version with tag $tag..."
             npm publish --workspace "$name" --access public --tag "$tag"
+          done
 
+      - name: Create GitHub Releases
+        if: always() && needs.verify.result == 'success'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for pkg in gerror gerror-protobuf gerror-connect; do
+            manifest="packages/$pkg/package.json"
+            read -r name version < <(node --input-type=module -e '
+              import { readFileSync } from "node:fs"
+              const { name, version } = JSON.parse(readFileSync(process.argv[1], "utf8"))
+              console.log(name, version)
+            ' "$manifest")
             tag_name="${name}@${version}"
             if ! gh release view "$tag_name" >/dev/null 2>&1; then
               prerelease_flag=""
-              if [[ $tag == "next" ]]; then
+              if [[ ${version%%+*} == *-* ]]; then
                 prerelease_flag="--prerelease"
               fi
-              gh release create "$tag_name" --target "$GITHUB_SHA" --title "$tag_name" --generate-notes $prerelease_flag
+              gh release create "$tag_name" --target "$GITHUB_SHA" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release for $tag_name"
             fi
           done

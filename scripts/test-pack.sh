@@ -29,6 +29,7 @@ EOF
 
 cd "$TMP_DIR/consumer"
 npm install --no-audit --no-fund
+npm ls gerror --depth=0
 
 node --input-type=module <<'EOF'
 import assert from 'node:assert/strict'

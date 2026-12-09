@@ -87,7 +87,7 @@ const snapshot: GErrorJSON = err.toJSON()
 const fromObj = GError.fromJSON(snapshot)
 const fromStr = GError.fromJSON(JSON.stringify(snapshot))
 
-// JSON.stringify() automatically uses overflow: 'degrade' so loggers never crash
+// JSON.stringify() automatically uses overflow: 'degrade' on size-limit overflows (caller detailPolicy errors still propagate)
 console.log(JSON.stringify({ err }))
 ```
 

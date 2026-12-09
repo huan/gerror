@@ -113,7 +113,7 @@ const strictSnapshot: GErrorJSON = err.toJSON({ overflow: 'throw' })
 const fromObj = GError.fromJSON(snapshot)
 const fromStr = GError.fromJSON(JSON.stringify(snapshot))
 
-// 3. Logging with JSON.stringify() automatically uses overflow: 'degrade' so loggers never crash
+// 3. Logging with JSON.stringify() automatically uses overflow: 'degrade' on size-limit overflows (caller detailPolicy errors still propagate)
 console.log(JSON.stringify({ err }))
 ```
 
@@ -125,12 +125,12 @@ Use `details` (not `cause`) for structured domain metadata such as `domain`, `re
 
 ```ts
 import { Code, GError } from 'gerror'
-import { errorInfo, ErrorInfoSchema, unpackDetail } from 'gerror-protobuf'
+import { ErrorInfoSchema, errorInfo, packDetail } from 'gerror-protobuf'
 
 const err = new GError('Puppet not ready', {
   code: Code.FailedPrecondition,
   details: [
-    errorInfo({
+    packDetail(ErrorInfoSchema, {
       domain: 'wechaty.dev',
       reason: 'PUPPET_NOT_READY',
       metadata: { puppetId: 'p1', attempt: '1' },
@@ -138,7 +138,7 @@ const err = new GError('Puppet not ready', {
   ],
 })
 
-const info = unpackDetail(err.details[0]!, ErrorInfoSchema)
+const info = errorInfo(err)
 console.log(info?.reason, info?.metadata) // 'PUPPET_NOT_READY' { puppetId: 'p1', attempt: '1' }
 ```
 

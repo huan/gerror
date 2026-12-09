@@ -83,13 +83,10 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
         }),
       RangeError,
     )
-    assert.throws(
-      () =>
-        GError.fromJSON('{"version":1,"code":2,"message":"too-big","details":[]}', {
-          maxBytes: 20,
-        }),
-      RangeError,
-    )
+    // Multi-byte UTF-8 payload whose .length <= maxBytes yet UTF-8 byte length > maxBytes
+    const multiByte = `{"version":1,"code":2,"message":"${'中'.repeat(12)}","details":[]}`
+    assert.equal(multiByte.length <= 60, true)
+    assert.throws(() => GError.fromJSON(multiByte, { maxBytes: 60 }), RangeError)
 
     const valid: GErrorJSON = {
       version: 1,

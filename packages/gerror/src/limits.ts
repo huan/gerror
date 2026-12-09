@@ -216,7 +216,7 @@ export function resolveSerializationPolicy(
     return {
       diagnostics: 'omit',
       cause: 'include',
-      overflow: 'throw',
+      overflow: 'degrade',
       maxDepth: DEFAULT_MAX_DEPTH,
       maxNodes: DEFAULT_MAX_NODES,
       maxBytes: DEFAULT_MAX_BYTES,
@@ -236,7 +236,7 @@ export function resolveSerializationPolicy(
     throw new TypeError("SerializationOptions.cause must be 'redact' or 'include'")
   }
 
-  const overflow = options.overflow === undefined ? 'throw' : options.overflow
+  const overflow = options.overflow === undefined ? 'degrade' : options.overflow
   if (overflow !== 'throw' && overflow !== 'degrade') {
     throw new TypeError("SerializationOptions.overflow must be 'throw' or 'degrade'")
   }

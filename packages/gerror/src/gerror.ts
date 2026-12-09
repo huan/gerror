@@ -164,7 +164,7 @@ export class GError extends Error {
    *
    * Never executes remote constructors or overwrites the locally generated
    * `stack`. Remote diagnostics are preserved separately when present.
-   * When `json` is a string, enforces `HARD_CAP_MAX_BYTES` before `JSON.parse()`.
+   * When `json` is a string, enforces `maxBytes` (UTF-8) before `JSON.parse()`.
    *
    * @throws {TypeError} On invalid schema, version, `Code`, or Base64.
    * @throws {SyntaxError} When a string `json` is not valid JSON.
@@ -173,7 +173,7 @@ export class GError extends Error {
   static fromJSON(json: unknown, options?: ValidationOptions): GError {
     if (typeof json === 'string') {
       const policy = resolveValidationPolicy(options)
-      if (utf8ByteLength(json) > policy.maxBytes) {
+      if (json.length > policy.maxBytes || utf8ByteLength(json) > policy.maxBytes) {
         throw new RangeError(
           `GError.fromJSON() input exceeds maximum serialized size (${policy.maxBytes} bytes)`,
         )
@@ -199,16 +199,8 @@ export class GError extends Error {
    *   to an invalid code (even under `overflow: 'degrade'`).
    */
   toJSON(optionsOrKey?: SerializationOptions | string): GErrorJSON {
-    if (typeof optionsOrKey === 'string' || optionsOrKey === undefined) {
-      return serializeGError(this, { overflow: 'degrade' })
-    }
-    if (typeof optionsOrKey !== 'object' || optionsOrKey === null) {
-      throw new TypeError('SerializationOptions must be an object')
-    }
-    return serializeGError(this, {
-      ...optionsOrKey,
-      overflow: optionsOrKey.overflow === undefined ? 'degrade' : optionsOrKey.overflow,
-    })
+    const options = typeof optionsOrKey === 'string' ? undefined : optionsOrKey
+    return serializeGError(this, options)
   }
 }
 

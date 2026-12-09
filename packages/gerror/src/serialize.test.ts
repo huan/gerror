@@ -382,5 +382,25 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
       },
     })
     assert.throws(() => hostileCauseErr.toJSON({ overflow: 'degrade' }), /getter RangeError/)
+
+    // 9. Preserves inherited prototype getters and non-enumerable properties in SerializationOptions
+    class CustomPolicy {
+      get cause(): 'redact' {
+        return 'redact'
+      }
+      detailPolicy(): undefined {
+        return undefined
+      }
+    }
+    const sensitive = new GError('public', {
+      cause: 'secret',
+      details: [{ typeUrl: 'type.googleapis.com/example.Secret', value: 'AQ==' }],
+    })
+    const policySnapshot = sensitive.toJSON(new CustomPolicy())
+    assert.deepEqual(policySnapshot.cause, { kind: 'omitted', reason: 'redacted' })
+    assert.deepEqual(policySnapshot.details, [])
+
+    const nonEnumInvalid = Object.defineProperty({}, 'cause', { value: null })
+    assert.throws(() => sensitive.toJSON(nonEnumInvalid as never), TypeError)
   })
 })

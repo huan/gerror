@@ -54,6 +54,7 @@
   "homepage": "https://github.com/huan/gerror#readme",
   "files": [
     "dist",
+    "proto",
     "README.md",
     "LICENSE",
     "NOTICE"

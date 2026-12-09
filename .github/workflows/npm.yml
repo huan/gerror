@@ -112,10 +112,38 @@ jobs:
       - name: Verify packed tarballs on Node 24.0.0
         run: bash scripts/verify-tarballs.sh dist-tarballs
 
+  python-interop:
+    name: Python Conformance Interop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Use Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: npm ci && npm run build
+
+      - name: Install Python conformance dependencies
+        run: python3 -m pip install -r tests/fixtures/python/requirements.txt
+
+      - name: Run Python conformance tests
+        env:
+          REQUIRE_PYTHON_INTEROP: 'true'
+        run: node --test tests/interoperability/python-fixtures.test.ts
+
   publish:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     name: Publish (Trusted Publishing)
-    needs: [verify, pack-consumer]
+    needs: [verify, pack-consumer, python-interop]
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -1,6 +1,7 @@
 version: v2
 modules:
   - path: proto
+    name: buf.build/huan/gerror
 deps:
   - buf.build/googleapis/googleapis
 lint:

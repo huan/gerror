@@ -121,6 +121,7 @@ console.log(JSON.stringify({ err }))
 ## Subpath Exports
 
 - **`gerror/limits`** (semver-covered): Exports the 12 default resource budget constants (`DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_NODES`, `DEFAULT_MAX_BYTES`, `DEFAULT_MAX_MESSAGE_BYTES`, `DEFAULT_MAX_STACK_BYTES`, `DEFAULT_MAX_DETAILS`, `DEFAULT_MAX_DETAIL_BYTES`, `DEFAULT_MAX_TYPE_URL_BYTES`, `DEFAULT_MAX_ERRORS`) and hard caps (`HARD_CAP_MAX_DEPTH`, `HARD_CAP_MAX_NODES`, `HARD_CAP_MAX_BYTES`) without expanding `Object.keys(import('gerror'))`.
+- **`gerror/schema/gerror-json.v1.json`**: Structural JSON Schema (Draft 2020-12) for `GErrorJSON` v1 (resource budgets, Base64 padding, finite numbers, and `info` vs `ErrorInfo` mutual exclusion are enforced by implementations). See [Python Interoperability Guide](../../docs/python-interop.md) for cross-language usage.
 
 ## Ecosystem
 

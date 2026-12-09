@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/huan/gerror/main/packages/gerror/schema/gerror-json.v1.json",
+  "title": "GErrorJSON v1",
+  "description": "Canonical JSON interchange envelope for GError v2. Structural schema only: resource budgets (maxDepth, maxNodes, maxBytes, UTF-8 byte caps), strict RFC 4648 Base64 padding, finite-number checks, prototype-pollution guards, and the mutual exclusion between info and google.rpc.ErrorInfo details are enforced by implementations.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["version", "code", "message", "details"],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "code": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16
+    },
+    "message": {
+      "type": "string"
+    },
+    "info": {
+      "$ref": "#/$defs/ErrorInfo"
+    },
+    "details": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ErrorDetail"
+      }
+    },
+    "diagnostics": {
+      "$ref": "#/$defs/ErrorDiagnostics"
+    },
+    "cause": {
+      "$ref": "#/$defs/ErrorCause"
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#"
+      }
+    }
+  },
+  "$defs": {
+    "ErrorInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["domain", "reason"],
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metadata": {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": ["__proto__", "constructor", "prototype"]
+            }
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["typeUrl", "value"],
+      "properties": {
+        "typeUrl": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "ErrorDiagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "stack": {
+          "type": "string"
+        },
+        "originalCode": {
+          "type": ["string", "number"]
+        }
+      }
+    },
+    "ErrorCause": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "error"],
+          "properties": {
+            "kind": {
+              "const": "error"
+            },
+            "error": {
+              "$ref": "#"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": {
+              "const": "value"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "reason"],
+          "properties": {
+            "kind": {
+              "const": "omitted"
+            },
+            "reason": {
+              "enum": [
+                "cycle",
+                "depth-limit",
+                "size-limit",
+                "unsupported-value",
+                "redacted"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "JsonValue": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "boolean" },
+        { "type": "number" },
+        { "type": "string" },
+        {
+          "type": "array",
+          "items": { "$ref": "#/$defs/JsonValue" }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": ["__proto__", "constructor", "prototype"]
+            }
+          },
+          "additionalProperties": { "$ref": "#/$defs/JsonValue" }
+        }
+      ]
+    }
+  }
+}

@@ -7,11 +7,11 @@ import { describe, it } from 'node:test'
 
 import { create, fromBinary, fromJson, toBinary, toJson } from '@bufbuild/protobuf'
 import { AnySchema, anyPack } from '@bufbuild/protobuf/wkt'
-import { Code, GError, type GErrorData } from 'gerror'
+import { Code, GError, type GErrorJSON } from 'gerror'
 
 import {
   createGErrorRegistry,
-  dataToStatus,
+  jsonToStatus,
   DebugInfoSchema,
   ErrorContextSchema,
   errorInfo,
@@ -20,7 +20,7 @@ import {
   packDetail,
   RetryInfoSchema,
   StatusSchema,
-  statusToData,
+  statusToJSON,
   toStatus,
   unpackDetail,
 } from './mod.ts'
@@ -42,11 +42,11 @@ describe('gerror-protobuf', () => {
 
   it('rejects OK (0) and normalizes unknown nonzero RPC codes to Unknown with originalCode', () => {
     const okStatus = create(StatusSchema, { code: 0, message: 'ok' })
-    assert.throws(() => statusToData(okStatus), TypeError)
+    assert.throws(() => statusToJSON(okStatus), TypeError)
     assert.throws(() => fromStatus(okStatus), TypeError)
 
     const unknownStatus = create(StatusSchema, { code: 99, message: 'custom rpc' })
-    const data = statusToData(unknownStatus)
+    const data = statusToJSON(unknownStatus)
     assert.equal(data.code, Code.Unknown)
     assert.equal(data.diagnostics?.originalCode, 99)
   })
@@ -95,7 +95,7 @@ describe('gerror-protobuf', () => {
   })
 
   it('round-trips nested error causes, JsonValue causes, omitted causes, aggregates, and diagnostics', () => {
-    const data: GErrorData = {
+    const data: GErrorJSON = {
       version: 1,
       code: Code.Unavailable,
       message: 'outer',
@@ -129,9 +129,9 @@ describe('gerror-protobuf', () => {
       ],
     }
 
-    const status = dataToStatus(data)
+    const status = jsonToStatus(data)
     const bytes = toBinary(StatusSchema, status)
-    const decoded = statusToData(fromBinary(StatusSchema, bytes))
+    const decoded = statusToJSON(fromBinary(StatusSchema, bytes))
 
     assert.deepEqual(decoded, {
       ...data,
@@ -174,11 +174,11 @@ describe('gerror-protobuf', () => {
       message: 'dup',
       details: [ctx, ctx],
     })
-    assert.throws(() => statusToData(dupStatus), TypeError)
+    assert.throws(() => statusToJSON(dupStatus), TypeError)
 
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'bad',
@@ -204,7 +204,7 @@ describe('gerror-protobuf', () => {
         ],
       })
     }
-    assert.throws(() => statusToData(nested), RangeError)
+    assert.throws(() => statusToJSON(nested), RangeError)
   })
 
   it('covers Base64 padding, numeric originalCode, Struct guards, and node/depth limits', () => {
@@ -226,19 +226,19 @@ describe('gerror-protobuf', () => {
     }
 
     // Numeric originalCode round trip
-    const numOrig: GErrorData = {
+    const numOrig: GErrorJSON = {
       version: 1,
       code: Code.Unknown,
       message: 'orig-num',
       details: [],
       diagnostics: { originalCode: 42 },
     }
-    assert.deepEqual(statusToData(dataToStatus(numOrig)), numOrig)
+    assert.deepEqual(statusToJSON(jsonToStatus(numOrig)), numOrig)
 
     // Reject manual ErrorContext in details, invalid version/code, and invalid Base64
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'manual-ctx',
@@ -248,7 +248,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 2 as never,
           code: Code.Unknown,
           message: 'v2',
@@ -258,7 +258,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: 0 as never,
           message: 'ok',
@@ -268,7 +268,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'bad-b64',
@@ -279,7 +279,7 @@ describe('gerror-protobuf', () => {
 
     // Exceed node budget (128) on Status decoding
     const wideList = Array.from({ length: 130 }, (_, i) => i)
-    const wideStatus = dataToStatus(
+    const wideStatus = jsonToStatus(
       {
         version: 1,
         code: Code.Unknown,
@@ -289,16 +289,16 @@ describe('gerror-protobuf', () => {
       },
       { maxNodes: 256 },
     )
-    assert.throws(() => statusToData(wideStatus), RangeError)
+    assert.throws(() => statusToJSON(wideStatus), RangeError)
 
-    // Enforce message, detail count, detail bytes, and typeUrl limits on statusToData
+    // Enforce message, detail count, detail bytes, and typeUrl limits on statusToJSON
     assert.throws(
-      () => statusToData(create(StatusSchema, { code: Code.Unknown, message: 'm'.repeat(8193) })),
+      () => statusToJSON(create(StatusSchema, { code: Code.Unknown, message: 'm'.repeat(8193) })),
       RangeError,
     )
     assert.throws(
       () =>
-        statusToData(
+        statusToJSON(
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'too many details',
@@ -311,7 +311,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        statusToData(
+        statusToJSON(
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'big any',
@@ -327,7 +327,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        statusToData(
+        statusToJSON(
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'long typeUrl',
@@ -337,10 +337,10 @@ describe('gerror-protobuf', () => {
       RangeError,
     )
 
-    // Enforce message, detail count, and aggregate error count limits on dataToStatus
+    // Enforce message, detail count, and aggregate error count limits on jsonToStatus
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'm'.repeat(8193),
@@ -350,7 +350,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'many details',
@@ -360,7 +360,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'many errors',
@@ -376,8 +376,8 @@ describe('gerror-protobuf', () => {
     )
 
     // Out-of-int32-range and fractional originalCode do not crash toStatus()
-    const bigOrig = statusToData(
-      dataToStatus({
+    const bigOrig = statusToJSON(
+      jsonToStatus({
         version: 1,
         code: Code.Unknown,
         message: 'big-orig',
@@ -392,7 +392,7 @@ describe('gerror-protobuf', () => {
       typeUrl: `type.googleapis.com/acme.v1.D${i}`,
       value: 'AQ==',
     }))
-    const fullDetailsStatus = dataToStatus({
+    const fullDetailsStatus = jsonToStatus({
       version: 1,
       code: Code.InvalidArgument,
       message: '32 details',
@@ -400,7 +400,7 @@ describe('gerror-protobuf', () => {
       diagnostics: { name: 'GError', stack: 'line1' },
       cause: { kind: 'value', value: { ok: true } },
     })
-    assert.equal(statusToData(fullDetailsStatus).details.length, 32)
+    assert.equal(statusToJSON(fullDetailsStatus).details.length, 32)
   })
 
   it('packs and unpacks typed details via packDetail() / unpackDetail() and enforces encode budgets', () => {
@@ -427,10 +427,10 @@ describe('gerror-protobuf', () => {
       details: [packed],
     })
     assert.equal(errorInfo(withInfo)?.reason, 'PUPPET_NOT_READY')
-    assert.equal(errorInfo(withInfo.toData())?.domain, 'wechaty.dev')
+    assert.equal(errorInfo(withInfo.toJSON())?.domain, 'wechaty.dev')
     assert.equal(errorInfo(new GError('no info')), undefined)
 
-    // Oversized DebugInfo stack rejected by statusToData()
+    // Oversized DebugInfo stack rejected by statusToJSON()
     const hugeDebugStatus = create(StatusSchema, {
       code: Code.Internal,
       message: 'huge stack',
@@ -444,12 +444,12 @@ describe('gerror-protobuf', () => {
         ),
       ],
     })
-    assert.throws(() => statusToData(hugeDebugStatus), RangeError)
+    assert.throws(() => statusToJSON(hugeDebugStatus), RangeError)
 
-    // Oversized typeUrl / detail bytes / node budget rejected by dataToStatus()
+    // Oversized typeUrl / detail bytes / node budget rejected by jsonToStatus()
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'bad url',
@@ -459,7 +459,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Unknown,
           message: 'huge detail',
@@ -467,7 +467,7 @@ describe('gerror-protobuf', () => {
         }),
       RangeError,
     )
-    let deepCause: GErrorData = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
+    let deepCause: GErrorJSON = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
     for (let i = 0; i < 4; i += 1) {
       deepCause = {
         version: 1,
@@ -483,12 +483,12 @@ describe('gerror-protobuf', () => {
         cause: { kind: 'error', error: deepCause },
       }
     }
-    assert.throws(() => dataToStatus(deepCause), RangeError)
+    assert.throws(() => jsonToStatus(deepCause), RangeError)
 
-    // Oversized stack rejected by dataToStatus()
+    // Oversized stack rejected by jsonToStatus()
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.Internal,
           message: 'huge stack',
@@ -500,17 +500,17 @@ describe('gerror-protobuf', () => {
 
     // Shared node budget across root error + value cause array (1 + 1 + 126 = 128 passes; 127th fails)
     const ok126 = Array.from({ length: 126 }, (_, i) => i)
-    const okStatus = dataToStatus({
+    const okStatus = jsonToStatus({
       version: 1,
       code: Code.InvalidArgument,
       message: '128 nodes',
       details: [],
       cause: { kind: 'value', value: ok126 },
     })
-    assert.equal(statusToData(okStatus).code, Code.InvalidArgument)
+    assert.equal(statusToJSON(okStatus).code, Code.InvalidArgument)
     assert.throws(
       () =>
-        dataToStatus({
+        jsonToStatus({
           version: 1,
           code: Code.InvalidArgument,
           message: '129 nodes',
@@ -531,10 +531,10 @@ describe('gerror-protobuf', () => {
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 0 }), RangeError)
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 1.5 }), TypeError)
 
-    // maxBytes budget enforced by dataToStatus()
+    // maxBytes budget enforced by jsonToStatus()
     assert.throws(
       () =>
-        dataToStatus(
+        jsonToStatus(
           {
             version: 1,
             code: Code.Unknown,
@@ -562,12 +562,12 @@ describe('gerror-protobuf', () => {
       details: [packed],
       cause: new Error('db password leak'),
     })
-    const redactedData = fromStatus(toStatus(sensitive)).toData()
+    const redactedData = fromStatus(toStatus(sensitive)).toJSON()
     assert.deepEqual(redactedData.cause, { kind: 'omitted', reason: 'redacted' })
     assert.throws(() => toStatus(sensitive, { cause: 'bad' as never }), TypeError)
     assert.throws(() => toStatus(sensitive, { cause: null as never }), TypeError)
-    assert.throws(() => sensitive.toData({ cause: null as never }), TypeError)
-    assert.throws(() => sensitive.toData({ diagnostics: null as never }), TypeError)
+    assert.throws(() => sensitive.toJSON({ cause: null as never }), TypeError)
+    assert.throws(() => sensitive.toJSON({ diagnostics: null as never }), TypeError)
 
     // Oversized cause (> maxBytes) + throwing cause getter do not degrade ErrorInfo or throw under default redaction
     const hugeCause = new Error('x'.repeat(100_000))
@@ -587,14 +587,14 @@ describe('gerror-protobuf', () => {
       ),
     )
     assert.equal(hugeRedacted.details.length, 1)
-    assert.deepEqual(hugeRedacted.toData().cause, { kind: 'omitted', reason: 'redacted' })
+    assert.deepEqual(hugeRedacted.toJSON().cause, { kind: 'omitted', reason: 'redacted' })
 
     // Degraded minimal envelope (oversized message + cause) still reports reason: 'redacted'
     const oversizedMsgWithCause = new GError('m'.repeat(9000), {
       code: Code.ResourceExhausted,
       cause: new Error('db leak'),
     })
-    assert.deepEqual(fromStatus(toStatus(oversizedMsgWithCause)).toData().cause, {
+    assert.deepEqual(fromStatus(toStatus(oversizedMsgWithCause)).toJSON().cause, {
       kind: 'omitted',
       reason: 'redacted',
     })
@@ -661,7 +661,7 @@ describe('gerror-protobuf', () => {
     )
     assert.equal(policyCalls, 1)
 
-    // toStatus() degrades cleanly when toData() succeeds (<1 MiB JSON) but ErrorContext wire bytes exceed 1 MiB
+    // toStatus() degrades cleanly when toJSON() succeeds (<1 MiB JSON) but ErrorContext wire bytes exceed 1 MiB
     const wireHeavyErr = new GError('wire-heavy', {
       code: Code.Internal,
       cause: Array.from({ length: 1018 }, () => 'a'.repeat(1025)),
@@ -673,7 +673,7 @@ describe('gerror-protobuf', () => {
     })
     assert.equal(wireDegraded.code, Code.Internal)
     assert.equal(wireDegraded.message, 'wire-heavy')
-    assert.deepEqual(fromStatus(wireDegraded).toData().cause, {
+    assert.deepEqual(fromStatus(wireDegraded).toJSON().cause, {
       kind: 'omitted',
       reason: 'size-limit',
     })

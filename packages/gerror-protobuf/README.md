@@ -1,6 +1,6 @@
 # gerror-protobuf
 
-Bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](https://github.com/bufbuild/protobuf-es) and `gerror.v1.ErrorContext`.
+Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](https://github.com/bufbuild/protobuf-es) and `gerror.v1.ErrorContext`.
 
 ## Installation
 
@@ -39,8 +39,8 @@ console.log(decoded.cause) // GError: Puppet not started (or undefined when caus
 
 - `toStatus(error: unknown, options?: SerializationOptions): Status` (defaults `cause` to `'redact'` and `overflow` to `'degrade'`; maps non-`GError` inputs to `Code.Internal` / `'internal error'`)
 - `fromStatus(status: Status): GError`
-- `dataToStatus(data: GErrorData): Status` (low-level, no-policy converter; forwards `data.cause` verbatim)
-- `statusToData(status: Status): GErrorData`
+- `jsonToStatus(data: GErrorJSON): Status` (low-level, no-policy converter; forwards `data.cause` verbatim)
+- `statusToJSON(status: Status): GErrorJSON`
 - `createGErrorRegistry(...extraFiles): Registry`
 - Re-exported schemas: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `LocalizedMessageSchema`, `HelpSchema`).
 

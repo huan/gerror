@@ -31,7 +31,7 @@ npm run test:browser
 - **Zero runtime dependencies in `gerror` core:** Do not use Node-only APIs (`Buffer`, `process`, `fs`) in `packages/gerror`.
 - **Coverage floors:** Lines `>=95%`, branches `>=90%`, functions `>=95%`.
 - **Native ESM & TypeScript:** Use explicit `.ts` relative import extensions (`rewriteRelativeImportExtensions` + `erasableSyntaxOnly`).
-- **Security:** All untrusted decoding (`fromData`, `parse`, `statusToData`, `fromConnectError`) must enforce strict schema/own-key checks on nested objects (`ErrorDetail`, `ErrorDiagnostics`, `ErrorCause`)—ignoring unknown root keys on `version: 1` `GErrorData` for forward compatibility—alongside finite numbers, valid Base64, and resource budgets.
+- **Security:** All untrusted decoding (`fromJSON`, `parse`, `statusToJSON`, `fromConnectError`) must enforce strict schema/own-key checks on nested objects (`ErrorDetail`, `ErrorDiagnostics`, `ErrorCause`)—ignoring unknown root keys on `version: 1` `GErrorJSON` for forward compatibility—alongside finite numbers, valid Base64, and resource budgets.
 
 ## Releasing
 

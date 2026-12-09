@@ -1,7 +1,7 @@
 /**
- * Strict schema and resource-budget validator for untrusted `GErrorData`.
+ * Strict schema and resource-budget validator for untrusted `GErrorJSON`.
  *
- * Owns structural validation of `GErrorData` (`version: 1`), canonical `Code`,
+ * Owns structural validation of `GErrorJSON` (`version: 1`), canonical `Code`,
  * strict own-key checks, RFC 4648 Base64 detail verification, prototype-pollution
  * guards, and bounded depth/node/UTF-8 byte budgets.
  */
@@ -11,7 +11,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
-  GErrorData,
+  GErrorJSON,
   JsonValue,
   ValidationOptions,
 } from './data.ts'
@@ -69,7 +69,7 @@ function assertAllowedKeys(
 function consumeNode(budget: ValidationBudget): void {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
-    throw new RangeError(`GErrorData exceeds maximum node budget (${budget.maxNodes})`)
+    throw new RangeError(`GErrorJSON exceeds maximum node budget (${budget.maxNodes})`)
   }
 }
 
@@ -151,7 +151,7 @@ function validateJsonValue(raw: unknown, depth: number, budget: ValidationBudget
     const out: JsonValue[] = []
     for (let i = 0; i < raw.length; i += 1) {
       if (!(i in raw)) {
-        throw new TypeError('Sparse arrays are not valid in canonical GErrorData')
+        throw new TypeError('Sparse arrays are not valid in canonical GErrorJSON')
       }
       out.push(validateJsonValue(raw[i], depth + 1, budget))
     }
@@ -167,7 +167,7 @@ function validateJsonValue(raw: unknown, depth: number, budget: ValidationBudget
     }
     return out
   }
-  throw new TypeError('Unsupported value in GErrorData JsonValue')
+  throw new TypeError('Unsupported value in GErrorJSON JsonValue')
 }
 
 function validateCause(raw: unknown, depth: number, budget: ValidationBudget): ErrorCause {
@@ -203,39 +203,39 @@ function validateCause(raw: unknown, depth: number, budget: ValidationBudget): E
   throw new TypeError(`Invalid ErrorCause.kind: ${String(kind)}`)
 }
 
-function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GErrorData {
+function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GErrorJSON {
   consumeNode(budget)
   if (depth > budget.maxDepth) {
-    throw new RangeError(`GErrorData exceeds maximum depth (${budget.maxDepth})`)
+    throw new RangeError(`GErrorJSON exceeds maximum depth (${budget.maxDepth})`)
   }
   if (!isPlainRecord(raw)) {
-    throw new TypeError('GErrorData must be a plain object')
+    throw new TypeError('GErrorJSON must be a plain object')
   }
 
   if (raw['version'] !== 1) {
-    throw new TypeError(`Unsupported GErrorData version: ${String(raw['version'])}`)
+    throw new TypeError(`Unsupported GErrorJSON version: ${String(raw['version'])}`)
   }
   const code = assertCode(raw['code'])
 
   const message = raw['message']
   if (typeof message !== 'string') {
-    throw new TypeError('GErrorData.message must be a string')
+    throw new TypeError('GErrorJSON.message must be a string')
   }
   if (utf8ByteLength(message) > DEFAULT_MAX_MESSAGE_BYTES) {
-    throw new RangeError(`GErrorData.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
+    throw new RangeError(`GErrorJSON.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
   }
 
   const rawDetails = raw['details']
   if (!Array.isArray(rawDetails)) {
-    throw new TypeError('GErrorData.details must be an array')
+    throw new TypeError('GErrorJSON.details must be an array')
   }
   if (rawDetails.length > DEFAULT_MAX_DETAILS) {
-    throw new RangeError(`GErrorData.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
+    throw new RangeError(`GErrorJSON.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
   }
   const details: ErrorDetail[] = []
   for (let i = 0; i < rawDetails.length; i += 1) {
     if (!(i in rawDetails)) {
-      throw new TypeError('GErrorData.details must not be sparse')
+      throw new TypeError('GErrorJSON.details must not be sparse')
     }
     details.push(validateDetail(rawDetails[i]))
   }
@@ -246,20 +246,20 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
   const cause =
     raw['cause'] !== undefined ? validateCause(raw['cause'], depth + 1, budget) : undefined
 
-  let errors: GErrorData[] | undefined
+  let errors: GErrorJSON[] | undefined
   if (raw['errors'] !== undefined) {
     const rawErrors = raw['errors']
     if (!Array.isArray(rawErrors)) {
-      throw new TypeError('GErrorData.errors must be an array')
+      throw new TypeError('GErrorJSON.errors must be an array')
     }
     if (rawErrors.length > DEFAULT_MAX_ERRORS) {
-      throw new RangeError(`GErrorData.errors exceeds maximum count (${DEFAULT_MAX_ERRORS})`)
+      throw new RangeError(`GErrorJSON.errors exceeds maximum count (${DEFAULT_MAX_ERRORS})`)
     }
     if (rawErrors.length > 0) {
       errors = []
       for (let i = 0; i < rawErrors.length; i += 1) {
         if (!(i in rawErrors)) {
-          throw new TypeError('GErrorData.errors must not be sparse')
+          throw new TypeError('GErrorJSON.errors must not be sparse')
         }
         errors.push(validateNode(rawErrors[i], depth + 1, budget))
       }
@@ -278,13 +278,13 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
 }
 
 /**
- * Validates untrusted `unknown` input against the canonical `GErrorData`
+ * Validates untrusted `unknown` input against the canonical `GErrorJSON`
  * schema and security budgets, returning a sanitized, detached snapshot.
  *
  * @throws {TypeError} On structural, type, version, `Code`, or Base64 errors.
  * @throws {RangeError} When depth, node, detail, or UTF-8 byte budgets are exceeded.
  */
-export function validateGErrorData(raw: unknown, options?: ValidationOptions): GErrorData {
+export function validateGErrorJSON(raw: unknown, options?: ValidationOptions): GErrorJSON {
   const policy = resolveValidationPolicy(options)
   const budget: ValidationBudget = {
     remainingNodes: policy.maxNodes,
@@ -294,7 +294,7 @@ export function validateGErrorData(raw: unknown, options?: ValidationOptions): G
   const validated = validateNode(raw, 0, budget)
   const totalBytes = utf8ByteLength(JSON.stringify(validated))
   if (totalBytes > policy.maxBytes) {
-    throw new RangeError(`GErrorData exceeds maximum serialized size (${policy.maxBytes} bytes)`)
+    throw new RangeError(`GErrorJSON exceeds maximum serialized size (${policy.maxBytes} bytes)`)
   }
   return validated
 }

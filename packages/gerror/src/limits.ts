@@ -69,7 +69,7 @@ export function fitDegradedMessage(
   if (utf8ByteLength(JSON.stringify(buildEnvelope(''))) <= maxBytes) {
     return ''
   }
-  throw new RangeError(`Minimal degraded GErrorData exceeds maxBytes (${maxBytes})`)
+  throw new RangeError(`Minimal degraded GErrorJSON exceeds maxBytes (${maxBytes})`)
 }
 
 /**

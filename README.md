@@ -6,14 +6,14 @@
 [![npm version](https://img.shields.io/npm/v/gerror/next.svg)](https://www.npmjs.com/package/gerror)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-GError v2 is a universal error architecture bridging native ECMAScript `Error`, plain JSON data (`GErrorData`) for Redux/CQRS/event sourcing, `google.rpc.Status` (`gerror-protobuf`), and ConnectRPC (`gerror-connect`).
+GError v2 is a universal error architecture bridging native ECMAScript `Error`, plain JSON data (`GErrorJSON`) for Redux/CQRS/event sourcing, `google.rpc.Status` (`gerror-protobuf`), and ConnectRPC (`gerror-connect`).
 
 ## Packages
 
 | Package | Description | Runtime Dependencies | Compatibility |
 |---|---|---|---|
-| [`gerror`](packages/gerror) | Core `GError`, `Code`, `GErrorData`, normalization & bounded serialization | Zero | Node.js `>=24`, Deno `2.x`, Browsers (WinterTC), native ESM |
-| [`gerror-protobuf`](packages/gerror-protobuf) | Bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` adapter using Protobuf-ES v2 & `gerror.v1.ErrorContext` | `gerror`, `@bufbuild/protobuf` | Node.js `>=24`, Deno `2.x`, Browsers |
+| [`gerror`](packages/gerror) | Core `GError`, `Code`, `GErrorJSON`, normalization & bounded serialization | Zero | Node.js `>=24`, Deno `2.x`, Browsers (WinterTC), native ESM |
+| [`gerror-protobuf`](packages/gerror-protobuf) | Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` adapter using Protobuf-ES v2 & `gerror.v1.ErrorContext` | `gerror`, `@bufbuild/protobuf` | Node.js `>=24`, Deno `2.x`, Browsers |
 | [`gerror-connect`](packages/gerror-connect) | Bidirectional `GError` <-> `ConnectError` adapter for ConnectRPC v2 | `gerror`, `gerror-protobuf`, `@connectrpc/connect`, `@bufbuild/protobuf` | Node.js `>=24`, Deno `2.x`, Browsers |
 
 ## Installation
@@ -46,11 +46,10 @@ console.log(err instanceof Error) // true
 console.log(GError.isGError(err)) // true
 
 // Plain JSON-safe snapshot (diagnostics like name/stack are omitted by default)
-// Three symmetric pairs: toData() <-> fromData(), toJSON() <-> fromJSON(), stringify() <-> parse()
 // Use GError.from(value) to wrap arbitrary thrown values (defaults to Code.Unknown);
-// use GError.fromData(data) / GError.fromJSON(data) / GError.parse(json) to restore snapshots with Code.
-const data = err.toData()
-const restored = GError.parse(JSON.stringify(data))
+// use GError.fromJSON(jsonOrString) to restore GErrorJSON snapshots with Code.
+const data = err.toJSON()
+const restored = GError.fromJSON(JSON.stringify(data))
 ```
 
 See [examples/redux-cqrs.ts](examples/redux-cqrs.ts) for a full runnable example.

@@ -1,7 +1,7 @@
 /**
- * Bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` conversions.
+ * Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` conversions.
  *
- * Owns `toStatus`, `fromStatus`, `dataToStatus`, and `statusToData` using
+ * Owns `toStatus`, `fromStatus`, `jsonToStatus`, and `statusToJSON` using
  * generated Protobuf-ES v2 schemas (`google.rpc.Status`, `gerror.v1.ErrorContext`,
  * `google.rpc.DebugInfo`) while preserving unknown `Any` detail bytes and
  * third-party `DebugInfo` entries.
@@ -15,7 +15,7 @@ import {
   type ErrorDetail,
   type ErrorDiagnostics,
   GError,
-  type GErrorData,
+  type GErrorJSON,
   type SerializationOptions,
   type ValidationOptions,
 } from 'gerror'
@@ -134,7 +134,7 @@ function isCanonicalCode(value: number): value is Code {
   return Number.isInteger(value) && value >= 1 && value <= 16
 }
 
-function encodeStatusNode(data: GErrorData, depth: number, budget: StatusBudget): Status {
+function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
     throwStatusBudgetError(
@@ -146,24 +146,24 @@ function encodeStatusNode(data: GErrorData, depth: number, budget: StatusBudget)
     throwStatusBudgetError(budget, `Status encoding exceeds maximum depth (${budget.maxDepth})`)
   }
   if (data.version !== 1) {
-    throw new TypeError(`Unsupported GErrorData version: ${String(data.version)}`)
+    throw new TypeError(`Unsupported GErrorJSON version: ${String(data.version)}`)
   }
   if (!isCanonicalCode(data.code)) {
-    throw new TypeError(`Invalid GErrorData code: ${String(data.code)}`)
+    throw new TypeError(`Invalid GErrorJSON code: ${String(data.code)}`)
   }
   if (utf8Bytes(data.message) > MAX_MESSAGE_BYTES) {
-    throwStatusBudgetError(budget, `GErrorData.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
+    throwStatusBudgetError(budget, `GErrorJSON.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
   }
   if (data.details.length > MAX_DETAILS) {
-    throwStatusBudgetError(budget, `GErrorData.details exceeds maximum count (${MAX_DETAILS})`)
+    throwStatusBudgetError(budget, `GErrorJSON.details exceeds maximum count (${MAX_DETAILS})`)
   }
   if (data.errors !== undefined && data.errors.length > MAX_ERRORS) {
-    throwStatusBudgetError(budget, `GErrorData.errors exceeds maximum count (${MAX_ERRORS})`)
+    throwStatusBudgetError(budget, `GErrorJSON.errors exceeds maximum count (${MAX_ERRORS})`)
   }
 
   const details = data.details.map((detail) => {
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
-      throw new TypeError('GErrorData.details must not manually include gerror.v1.ErrorContext')
+      throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
     }
     if (utf8Bytes(detail.typeUrl) > MAX_TYPE_URL_BYTES) {
       throwStatusBudgetError(
@@ -182,7 +182,7 @@ function encodeStatusNode(data: GErrorData, depth: number, budget: StatusBudget)
     if (utf8Bytes(data.diagnostics.stack) > MAX_STACK_BYTES) {
       throwStatusBudgetError(
         budget,
-        `GErrorData.diagnostics.stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`,
+        `GErrorJSON.diagnostics.stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`,
       )
     }
     const debugInfo = create(DebugInfoSchema, {
@@ -254,7 +254,7 @@ function encodeStatusNode(data: GErrorData, depth: number, budget: StatusBudget)
   })
 }
 
-function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): GErrorData {
+function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): GErrorJSON {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
     throw new RangeError(`Status decoding exceeds maximum node budget (${budget.maxNodes})`)
@@ -329,7 +329,7 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
   let name: string | undefined
   let originalCode: string | number | undefined = originalRpcCode
   let cause: ErrorCause | undefined
-  let errors: GErrorData[] | undefined
+  let errors: GErrorJSON[] | undefined
 
   if (errorContext !== undefined) {
     if (errorContext.name !== undefined) {
@@ -387,12 +387,12 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
 }
 
 /**
- * Builds a minimal degraded `GErrorData` snapshot when Status encoding exceeds budget.
+ * Builds a minimal degraded `GErrorJSON` snapshot when Status encoding exceeds budget.
  *
  * Keeps `data.message` verbatim because `data` already passed core serialization
  * under the same `DEFAULT_MAX_MESSAGE_BYTES` (8192-byte) limit.
  */
-function degradeStatusData(data: GErrorData): GErrorData {
+function degradeStatusData(data: GErrorJSON): GErrorJSON {
   let cause: ErrorCause | undefined
   if (data.cause !== undefined) {
     cause = data.cause.kind === 'omitted' ? data.cause : { kind: 'omitted', reason: 'size-limit' }
@@ -406,33 +406,33 @@ function degradeStatusData(data: GErrorData): GErrorData {
   }
 }
 
-function encodeStatusWithBudget(data: GErrorData, budget: StatusBudget): Status {
+function encodeStatusWithBudget(data: GErrorJSON, budget: StatusBudget): Status {
   if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
     throwStatusBudgetError(
       budget,
-      `GErrorData exceeds maximum serialized size (${budget.maxBytes} bytes)`,
+      `GErrorJSON exceeds maximum serialized size (${budget.maxBytes} bytes)`,
     )
   }
   return encodeStatusNode(data, 0, budget)
 }
 
 /**
- * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
+ * Converts a canonical `GErrorJSON` snapshot into a `google.rpc.Status` message.
  *
  * Low-level, no-policy converter: forwards `data.cause` verbatim without
  * applying `cause: 'redact'` or `overflow: 'degrade'`.
  */
-export function dataToStatus(data: GErrorData, options?: ValidationOptions): Status {
+export function jsonToStatus(data: GErrorJSON, options?: ValidationOptions): Status {
   return encodeStatusWithBudget(data, createStatusBudget(options))
 }
 
 /**
- * Converts a `google.rpc.Status` message into a canonical `GErrorData` snapshot.
+ * Converts a `google.rpc.Status` message into a canonical `GErrorJSON` snapshot.
  *
  * @throws {TypeError} When `status.code` is `0` (`OK`) or `ErrorContext` is duplicated.
  * @throws {RangeError} When recursive depth or node budgets are exceeded.
  */
-export function statusToData(status: Status, options?: ValidationOptions): GErrorData {
+export function statusToJSON(status: Status, options?: ValidationOptions): GErrorJSON {
   const budget = createStatusBudget(options)
   const data = decodeStatusNode(status, 0, budget)
   if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
@@ -464,7 +464,7 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
   if (GError.isGError(error)) {
     gerror = error
   } else {
-    gerror = GError.fromData({
+    gerror = GError.fromJSON({
       version: 1,
       code: Code.Internal,
       message: 'internal error',
@@ -479,7 +479,7 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
       configurable: true,
     })
   }
-  const data = gerror.toData(effectiveOptions)
+  const data = gerror.toJSON(effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)
   try {
     return encodeStatusWithBudget(data, budget)
@@ -489,7 +489,7 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
       budget.budgetError !== undefined &&
       err === budget.budgetError
     ) {
-      return dataToStatus(degradeStatusData(data), effectiveOptions)
+      return jsonToStatus(degradeStatusData(data), effectiveOptions)
     }
     throw err
   }
@@ -499,5 +499,5 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
  * Converts a `google.rpc.Status` message into a local `GError` instance.
  */
 export function fromStatus(status: Status, options?: ValidationOptions): GError {
-  return GError.fromData(statusToData(status, options), options)
+  return GError.fromJSON(statusToJSON(status, options), options)
 }

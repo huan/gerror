@@ -10,9 +10,9 @@
 import { create, type DescMessage, type Registry, toBinary } from '@bufbuild/protobuf'
 import { type Any, AnySchema, anyUnpack } from '@bufbuild/protobuf/wkt'
 import { type Code as ConnectCode, ConnectError } from '@connectrpc/connect'
-import { Code, GError, type GErrorData, type SerializationOptions } from 'gerror'
+import { Code, GError, type GErrorJSON, type SerializationOptions } from 'gerror'
 import { DEFAULT_MAX_MESSAGE_BYTES } from 'gerror/limits'
-import { createGErrorRegistry, StatusSchema, statusToData, toStatus } from 'gerror-protobuf'
+import { createGErrorRegistry, StatusSchema, statusToJSON, toStatus } from 'gerror-protobuf'
 
 type OutgoingDetail = {
   desc: DescMessage
@@ -108,7 +108,7 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
       )
     : GError.isGError(error)
       ? error
-      : GError.fromData({
+      : GError.fromJSON({
           version: 1,
           code: Code.Internal,
           message: 'internal error',
@@ -210,16 +210,16 @@ function fromConnectErrorInternal(
     details,
   })
 
-  let data: GErrorData
+  let data: GErrorJSON
   let gerror: GError
   try {
-    data = statusToData(status)
-    gerror = GError.fromData(data)
+    data = statusToJSON(status)
+    gerror = GError.fromJSON(data)
   } catch (err) {
     if (onInvalid === 'fallback' && (err instanceof TypeError || err instanceof RangeError)) {
       const safeCode = isCanonicalCode(rawCode) ? rawCode : Code.Unknown
       const boundedSource = typeof rawMessage === 'string' ? rawMessage : ''
-      return GError.fromData({
+      return GError.fromJSON({
         version: 1,
         code: safeCode,
         message: boundUtf8Message(boundedSource, DEFAULT_MAX_MESSAGE_BYTES),
@@ -237,8 +237,8 @@ function fromConnectErrorInternal(
         cause: error.cause,
       })
     }
-    const causeData = GError.from(error.cause).toData({ diagnostics: 'include' })
-    return GError.fromData({
+    const causeData = GError.from(error.cause).toJSON({ diagnostics: 'include' })
+    return GError.fromJSON({
       ...data,
       cause: { kind: 'error', error: causeData },
     })

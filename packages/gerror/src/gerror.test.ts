@@ -10,6 +10,13 @@ import { Code, GError } from './mod.ts'
 
 describe('GError', () => {
   it('extends native Error with defaults and canonical code', () => {
+    const empty = new GError()
+    assert.equal(empty instanceof Error, true)
+    assert.equal(empty instanceof GError, true)
+    assert.equal(GError.isGError(empty), true)
+    assert.equal(empty.message, '')
+    assert.equal(empty.code, Code.Unknown)
+
     const err = new GError('something failed')
     assert.equal(err instanceof Error, true)
     assert.equal(err instanceof GError, true)
@@ -135,7 +142,7 @@ describe('GError', () => {
     assert.equal(normalized.diagnostics?.name, 'AggregateError')
     assert.equal(Object.isFrozen(normalized.diagnostics), true)
 
-    const json = GError.stringify(normalized, { diagnostics: 'include' })
+    const json = JSON.stringify(normalized.toJSON({ diagnostics: 'include' }))
     const parsed = JSON.parse(json) as { diagnostics?: { name?: string } }
     assert.equal(parsed.diagnostics?.name, 'AggregateError')
   })
@@ -148,7 +155,7 @@ describe('GError', () => {
     assert.equal(sub instanceof NotFoundError, true)
     assert.equal(GError.isGError(sub), true)
     assert.equal(sub.code, Code.NotFound)
-    assert.equal(sub.toData().code, Code.NotFound)
+    assert.equal(sub.toJSON().code, Code.NotFound)
     // Class-field initializers overwrite descriptors as writable; prefer super(msg, { code })
     assert.doesNotThrow(() => {
       ;(sub as { code: Code }).code = Code.Internal
@@ -158,7 +165,7 @@ describe('GError', () => {
       override readonly code = 0 as Code
     }
     const invalidSub = new InvalidCodeSubError('bad')
-    assert.throws(() => invalidSub.toData(), TypeError)
+    assert.throws(() => invalidSub.toJSON(), TypeError)
     assert.throws(() => invalidSub.toJSON(), TypeError)
 
     class SuperNotFoundError extends GError {

@@ -222,4 +222,68 @@ describe('gerror-connect', () => {
     assert.equal(restored.message, 'custom registry')
     assert.deepEqual(restored.cause, { field: 'email' })
   })
+
+  it('forwards unregistered unknown Any detail bytes across ConnectRPC wire hops', async () => {
+    const emptySchema = file_google_protobuf_empty.messages[0]!
+    const hopMethod: Record<string, unknown> = {
+      kind: 'rpc' as const,
+      name: 'FailUnknown',
+      localName: 'failUnknown',
+      methodKind: 'unary' as const,
+      input: emptySchema,
+      output: emptySchema,
+    }
+    const svc = {
+      kind: 'service' as const,
+      typeName: 'gerror.test.v1.UnknownDetailService',
+      name: 'UnknownDetailService',
+      methods: [hopMethod],
+      method: { failUnknown: hopMethod },
+    }
+    hopMethod['parent'] = svc
+
+    const origin = new GError('gateway fail', {
+      code: Code.Unavailable,
+      details: [{ typeUrl: 'type.googleapis.com/acme.Custom', value: 'AQI=' }],
+    })
+
+    const hop1Transport = createRouterTransport(({ service }) => {
+      service(svc as never, {
+        async failUnknown () {
+          throw toConnectError(origin)
+        },
+      })
+    })
+    const hop1Client = createClient(svc as never, hop1Transport) as {
+      failUnknown: (req: Record<string, never>) => Promise<unknown>
+    }
+
+    const hop2Transport = createRouterTransport(({ service }) => {
+      service(svc as never, {
+        async failUnknown () {
+          try {
+            await hop1Client.failUnknown({})
+          } catch (err) {
+            throw toConnectError(fromConnectError(err as ConnectError))
+          }
+          return {}
+        },
+      })
+    })
+    const hop2Client = createClient(svc as never, hop2Transport) as {
+      failUnknown: (req: Record<string, never>) => Promise<unknown>
+    }
+
+    await assert.rejects(
+      () => hop2Client.failUnknown({}),
+      (err: unknown) => {
+        const gerr = fromConnectError(err as ConnectError)
+        assert.equal(gerr.code, Code.Unavailable)
+        assert.deepEqual(gerr.details, [
+          { typeUrl: 'type.googleapis.com/acme.Custom', value: 'AQI=' },
+        ])
+        return true
+      },
+    )
+  })
 })

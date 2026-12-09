@@ -25,7 +25,8 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import type { ErrorDetail, JsonValue } from 'gerror'
+import type { ErrorDetail, GError, GErrorData, JsonValue } from 'gerror'
+import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
@@ -149,6 +150,20 @@ export function unpackDetail<Desc extends DescMessage> (
     return undefined
   }
   return fromBinary(schema, base64ToBytes(detail.value))
+}
+
+/**
+ * Extracts and unpacks the first `google.rpc.ErrorInfo` detail from a `GError`
+ * or `GErrorData`, returning `undefined` when none is present.
+ */
+export function errorInfo (error: GError | GErrorData): ErrorInfo | undefined {
+  for (const detail of error.details) {
+    const unpacked = unpackDetail(detail, ErrorInfoSchema)
+    if (unpacked !== undefined) {
+      return unpacked
+    }
+  }
+  return undefined
 }
 
 /**

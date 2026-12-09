@@ -71,15 +71,33 @@ export interface FromConnectErrorOptions {
  * (`type` + `value` bytes). Note: ConnectRPC detail entries carry Protobuf type
  * names without custom URL prefixes, so custom `typeUrl` prefixes normalize to
  * `type.googleapis.com/<typeName>` across a Connect hop.
+ *
+ * When `error` is an existing `ConnectError`, inbound decoding uses
+ * `onInvalid: 'fallback'` under effective `overflow: 'degrade'` (the default)
+ * and `onInvalid: 'throw'` under `{ overflow: 'throw' }`. Gateways requiring
+ * strict intake with degraded outbound sizing should compose
+ * `toConnectError(fromConnectError(upstream), options)`.
  */
 export function toConnectError (
   error: unknown,
   options?: ConnectErrorOptions,
 ): ConnectError {
-  const gerror = error instanceof ConnectError ? fromConnectError(error) : GError.from(error)
+  if (options !== undefined && (typeof options !== 'object' || options === null)) {
+    throw new TypeError('toConnectError() options must be an object')
+  }
+  const effectiveOverflow = options?.overflow === undefined ? 'degrade' : options.overflow
+  if (effectiveOverflow !== 'throw' && effectiveOverflow !== 'degrade') {
+    throw new TypeError(`Invalid overflow option: ${String(effectiveOverflow)}`)
+  }
+  const gerror =
+    error instanceof ConnectError
+      ? fromConnectError(error, {
+          onInvalid: effectiveOverflow === 'degrade' ? 'fallback' : 'throw',
+        })
+      : GError.from(error)
   const status = toStatus(gerror, {
     ...options,
-    overflow: options?.overflow === undefined ? 'degrade' : options.overflow,
+    overflow: effectiveOverflow,
   })
   const orderedDetails: Array<OutgoingDetail | { type: string; value: Uint8Array }> = []
 

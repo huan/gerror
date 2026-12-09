@@ -496,4 +496,116 @@ describe('gerror-connect', () => {
       )
     }
   })
+
+  it('relays malformed upstream ConnectError safely under default degrade and stays strict under overflow: throw', async () => {
+    const emptySchema = file_google_protobuf_empty.messages[0]!
+    const relayMethod: Record<string, unknown> = {
+      kind: 'rpc' as const,
+      name: 'Relay',
+      localName: 'relay',
+      methodKind: 'unary' as const,
+      input: emptySchema,
+      output: emptySchema,
+    }
+    const svc = {
+      kind: 'service' as const,
+      typeName: 'acme.RelayService',
+      name: 'RelayService',
+      methods: [relayMethod],
+      method: { relay: relayMethod },
+    }
+    relayMethod['parent'] = svc
+
+    const upstreamClient = createClient(
+      svc as never,
+      createRouterTransport(({ service }) => {
+        service(svc as never, {
+          relay () {
+            const badUpstream = new ConnectError('upstream unavailable', Code.Unavailable as unknown as ConnectCode)
+            badUpstream.details.push({
+              type: 'acme.Valid',
+              value: new Uint8Array([1, 2, 3]),
+            })
+            badUpstream.details.push({
+              type: 'gerror.v1.ErrorContext',
+              value: new Uint8Array([0xff, 0xff]),
+            })
+            throw badUpstream
+          },
+        })
+      }),
+    ) as { relay: (req: Record<string, never>) => Promise<unknown> }
+
+    // 1. Default overflow: 'degrade' relays upstream code & message with empty details (no "premature EOF" leak)
+    const degradeClient = createClient(
+      svc as never,
+      createRouterTransport(({ service }) => {
+        service(svc as never, {
+          async relay () {
+            try {
+              await upstreamClient.relay({})
+            } catch (err) {
+              throw toConnectError(err)
+            }
+            return {}
+          },
+        })
+      }),
+    ) as { relay: (req: Record<string, never>) => Promise<unknown> }
+
+    await assert.rejects(
+      () => degradeClient.relay({}),
+      (err: unknown) => {
+        const gerr = fromConnectError(err as ConnectError)
+        assert.equal(gerr.code, Code.Unavailable)
+        assert.equal(gerr.message, 'upstream unavailable')
+        assert.equal(gerr.message.includes('premature EOF'), false)
+        assert.deepEqual(gerr.details, [])
+        return true
+      },
+    )
+
+    // 2. Explicit overflow: 'throw' keeps strict inbound decode on relay
+    const strictClient = createClient(
+      svc as never,
+      createRouterTransport(({ service }) => {
+        service(svc as never, {
+          async relay () {
+            try {
+              await upstreamClient.relay({})
+            } catch (err) {
+              throw toConnectError(err, { overflow: 'throw' })
+            }
+            return {}
+          },
+        })
+      }),
+    ) as { relay: (req: Record<string, never>) => Promise<unknown> }
+
+    await assert.rejects(
+      () => strictClient.relay({}),
+      (err: unknown) =>
+        err instanceof ConnectError &&
+        err.code === (Code.Internal as unknown as ConnectCode) &&
+        err.rawMessage === 'internal error',
+    )
+
+    // 3. Invalid options throw TypeError and caller-thrown getter sentinels propagate by identity in both modes
+    assert.throws(() => toConnectError(new Error('x'), null as never), TypeError)
+    assert.throws(() => toConnectError(new Error('x'), { overflow: 'bad' as never }), TypeError)
+
+    for (const sentinel of [
+      new TypeError('relay getter TypeError'),
+      new RangeError('relay getter RangeError'),
+    ]) {
+      const hostileConnect = new ConnectError('hostile', Code.Internal as unknown as ConnectCode)
+      Object.defineProperty(hostileConnect, 'details', {
+        get () {
+          throw sentinel
+        },
+      })
+      assert.throws(() => toConnectError(hostileConnect), err => err === sentinel)
+      assert.throws(() => toConnectError(hostileConnect, { overflow: 'throw' }), err => err === sentinel)
+    }
+  })
 })

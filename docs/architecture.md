@@ -45,10 +45,10 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 | `GError.stringify(val, opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
 | `err.toJSON()` | `'degrade'` | Degrades to minimal envelope (throws `RangeError` only if `maxBytes` cannot fit even `""`) | `TypeError` / caller error propagates |
 | `toStatus(err, opts?)` | `'degrade'` | Degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
-| `toConnectError(err, opts?)` | `'degrade'` | Degrades via `toStatus()` (throws `RangeError` if `existingConnectError` inbound decode overflows) | `TypeError` / caller error propagates |
+| `toConnectError(err, opts?)` | `'degrade'` | Degrades via `toStatus()` (and uses `onInvalid: 'fallback'` when relaying an existing `ConnectError` under `'degrade'`; throws `RangeError` under `{ overflow: 'throw' }`) | `TypeError` / caller error propagates |
 | `dataToStatus(data, opts?)` | strict | Always throws `RangeError` | `TypeError` (version/code/duplicate `ErrorContext`) |
 | `GError.fromData` / `fromJSON` / `parse` | strict | Always throws `RangeError` | `TypeError` (schema/Base64/keys) or `SyntaxError` (`parse`) |
 | `statusToData` / `fromStatus` | strict | Always throws `RangeError` | `TypeError` (`code === 0`, duplicate `ErrorContext`) |
-| `fromConnectError(err)` | strict | Always throws `RangeError` | `TypeError` (non-`ConnectError` or invalid details) |
+| `fromConnectError(err, opts?)` | strict (`'throw'`) | Always throws `RangeError` (or bounded `GError` with `details: []` under `{ onInvalid: 'fallback' }`) | `TypeError` (non-`ConnectError`, invalid options, or caller getter error) |
 
 > **Note on degraded minimal envelopes:** When `overflow: 'degrade'` triggers, the emitted `GErrorData` preserves `version: 1` and `code`, sets `details: []`, drops `diagnostics` and aggregate `errors` (without a fabricated `errors` marker), fits `message` to `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (appending `'…'` only if truncated), and preserves any existing `omittedCause` (or emits `{ kind: 'omitted', reason: 'size-limit' }` only if a cause was present).

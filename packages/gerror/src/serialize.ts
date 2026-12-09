@@ -283,6 +283,7 @@ function serializeErrorNode(
         details.push(serialized)
       }
     }
+    assertNoErrorInfoConflict(info, details)
 
     const diagnostics =
       !skipDiagnostics && ctx.policy.diagnostics === 'include' ? buildDiagnostics(err) : undefined

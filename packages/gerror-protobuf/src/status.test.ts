@@ -918,5 +918,37 @@ describe('gerror-protobuf', () => {
       assert.equal(res.info, undefined)
       assert.deepEqual(res.details, [opaqueDetail])
     }
+
+    // Relay detailPolicy on lifted ErrorInfo: deny, replace, and throw
+    const legacyRelayStatus = create(StatusSchema, {
+      code: Code.FailedPrecondition,
+      message: 'relay',
+      details: [
+        anyPack(
+          ErrorInfoSchema,
+          create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'RELAY_SECRET' }),
+        ),
+      ],
+    })
+    const relayedGerr = fromStatus(legacyRelayStatus)
+    const deniedStatus = toStatus(relayedGerr, { detailPolicy: () => undefined })
+    assert.equal(deniedStatus.details.length, 0)
+    assert.equal(fromStatus(deniedStatus).info, undefined)
+
+    const replacedStatus = toStatus(relayedGerr, {
+      detailPolicy: () => ({ typeUrl: 'type.googleapis.com/acme.v1.Redacted', value: 'AQ==' }),
+    })
+    assert.equal(replacedStatus.details.length, 1)
+    assert.equal(replacedStatus.details[0]?.typeUrl, 'type.googleapis.com/acme.v1.Redacted')
+
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          detailPolicy: () => {
+            throw new SyntaxError('policy boom')
+          },
+        }),
+      SyntaxError,
+    )
   })
 })

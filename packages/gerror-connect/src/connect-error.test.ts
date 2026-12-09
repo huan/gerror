@@ -78,6 +78,28 @@ describe('gerror-connect', () => {
     })
     const seventeenRestored = fromConnectError(toConnectError(seventeenErr))
     assert.deepEqual(seventeenRestored.info, seventeenErr.info)
+
+    // ConnectError with local native cause preserves lifted info
+    const localCauseErr = toConnectError(
+      new GError('local-cause-info', {
+        code: Code.FailedPrecondition,
+        info: { domain: 'wechaty.dev', reason: 'LOCAL_CAUSE_INFO' },
+      }),
+    )
+    localCauseErr.cause = new Error('local socket closed')
+    const restoredLocalCause = fromConnectError(localCauseErr)
+    assert.deepEqual(restoredLocalCause.info, {
+      domain: 'wechaty.dev',
+      reason: 'LOCAL_CAUSE_INFO',
+    })
+    assert.equal((restoredLocalCause.cause as Error).message, 'local socket closed')
+
+    // Relaying through Connect with a deny detailPolicy removes lifted ErrorInfo
+    const deniedConnect = toConnectError(fromConnectError(connectErr), {
+      detailPolicy: () => undefined,
+    })
+    assert.equal(fromConnectError(deniedConnect).info, undefined)
+    assert.equal(fromConnectError(deniedConnect).details.length, 0)
   })
 
   it('handles incoming wire details, local ConnectError causes, and isolates metadata headers', () => {

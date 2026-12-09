@@ -7,7 +7,7 @@
  * third-party `DebugInfo` entries.
  */
 
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { anyPack, anyUnpack } from '@bufbuild/protobuf/wkt'
 import {
   Code,
@@ -38,6 +38,7 @@ import {
 import {
   anyToDetail,
   base64ToBytes,
+  bytesToBase64,
   DEBUG_INFO_TYPE_URL,
   detailToAny,
   ERROR_CONTEXT_TYPE_URL,
@@ -138,26 +139,33 @@ function isCanonicalCode(value: number): value is Code {
   return Number.isInteger(value) && value >= 1 && value <= 16
 }
 
-function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
-  const details = data.details.map((detail) => {
-    if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
-      throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
+function detailToValidatedAny(detail: ErrorDetail): ReturnType<typeof detailToAny> {
+  if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
+    throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
+  }
+  const any = detailToAny(detail)
+  if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
+    const unpacked = anyUnpack(any, DebugInfoSchema)
+    if (unpacked?.detail === GERROR_STACK_DETAIL_TAG) {
+      throw new TypeError('GErrorJSON.details must not manually include gerror.v1.stack DebugInfo')
     }
+  }
+  return any
+}
+
+function encodeStatusNode(
+  data: GErrorJSON,
+  depth: number,
+  budget: StatusBudget,
+  detailPolicy?: SerializationOptions['detailPolicy'],
+): Status {
+  const details = data.details.map((detail) => {
     if (data.info !== undefined && isErrorInfoTypeUrl(detail.typeUrl)) {
       throw new TypeError(
         'Cannot specify both GError.info and a google.rpc.ErrorInfo entry in details',
       )
     }
-    const any = detailToAny(detail)
-    if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
-      const unpacked = anyUnpack(any, DebugInfoSchema)
-      if (unpacked?.detail === GERROR_STACK_DETAIL_TAG) {
-        throw new TypeError(
-          'GErrorJSON.details must not manually include gerror.v1.stack DebugInfo',
-        )
-      }
-    }
-    return any
+    return detailToValidatedAny(detail)
   })
 
   if (data.info !== undefined) {
@@ -166,7 +174,26 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
       reason: data.info.reason,
       ...(data.info.metadata !== undefined ? { metadata: { ...data.info.metadata } } : {}),
     })
-    details.push(anyPack(ErrorInfoSchema, errorInfoMsg))
+    if (detailPolicy !== undefined) {
+      const packedDetail: ErrorDetail = {
+        typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+        value: bytesToBase64(toBinary(ErrorInfoSchema, errorInfoMsg)),
+      }
+      const policyResult = detailPolicy(packedDetail)
+      if (policyResult !== undefined) {
+        if (
+          typeof policyResult !== 'object' ||
+          policyResult === null ||
+          typeof policyResult.typeUrl !== 'string' ||
+          typeof policyResult.value !== 'string'
+        ) {
+          throw new TypeError('detailPolicy must return an ErrorDetail or undefined')
+        }
+        details.push(detailToValidatedAny(policyResult))
+      }
+    } else {
+      details.push(anyPack(ErrorInfoSchema, errorInfoMsg))
+    }
   }
 
   if (data.diagnostics?.stack !== undefined) {
@@ -202,7 +229,7 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
     if (data.cause.kind === 'error') {
       ctx.cause = {
         case: 'errorCause',
-        value: encodeStatusNode(data.cause.error, depth + 1, budget),
+        value: encodeStatusNode(data.cause.error, depth + 1, budget, detailPolicy),
       }
     } else if (data.cause.kind === 'value') {
       ctx.cause = {
@@ -221,7 +248,9 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
 
   if (data.errors !== undefined && data.errors.length > 0) {
     hasContext = true
-    ctx.errors = data.errors.map((member) => encodeStatusNode(member, depth + 1, budget))
+    ctx.errors = data.errors.map((member) =>
+      encodeStatusNode(member, depth + 1, budget, detailPolicy),
+    )
   }
 
   if (hasContext) {
@@ -418,14 +447,18 @@ function degradeStatusData(data: GErrorJSON): GErrorJSON {
   }
 }
 
-function encodeStatusWithBudget(data: GErrorJSON, budget: StatusBudget): Status {
+function encodeStatusWithBudget(
+  data: GErrorJSON,
+  budget: StatusBudget,
+  detailPolicy?: SerializationOptions['detailPolicy'],
+): Status {
   if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
     throwStatusBudgetError(
       budget,
       `GErrorJSON exceeds maximum serialized size (${budget.maxBytes} bytes)`,
     )
   }
-  return encodeStatusNode(data, 0, budget)
+  return encodeStatusNode(data, 0, budget, detailPolicy)
 }
 
 /**
@@ -494,7 +527,7 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
   const data = GError.prototype.toJSON.call(gerror, effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)
   try {
-    return encodeStatusWithBudget(data, budget)
+    return encodeStatusWithBudget(data, budget, effectiveOptions.detailPolicy)
   } catch (err) {
     if (
       effectiveOptions.overflow === 'degrade' &&

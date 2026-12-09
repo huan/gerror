@@ -325,6 +325,16 @@ describe('GError', () => {
         }),
       TypeError,
     )
+    assert.throws(
+      () =>
+        new GError('policy-conflict', {
+          info: { domain: 'd', reason: 'r' },
+          details: [{ typeUrl: 'type.googleapis.com/acme.v1.Other', value: '' }],
+        }).toJSON({
+          detailPolicy: () => ({ typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo', value: '' }),
+        }),
+      TypeError,
+    )
 
     // Bounds & malformed info checks
     assert.throws(() => new GError('bad', { info: { domain: '', reason: 'r' } }), TypeError)

@@ -9,7 +9,7 @@
 
 import type { GErrorJSON, GErrorOptions, JsonValue, ValidationOptions } from './data.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
-import { validateGErrorJSON } from './validate.ts'
+import { validateGErrorJSONWithStats } from './validate.ts'
 
 export type DeserializedGErrorFactory<T extends Error> = (
   message: string,
@@ -72,6 +72,23 @@ function reconstructNode<T extends Error>(
   return instance
 }
 
+export function deserializeGErrorWithStats<T extends Error>(
+  raw: unknown,
+  createGError: DeserializedGErrorFactory<T>,
+  options?: ValidationOptions,
+  foreignRealmRecords = false,
+): { readonly error: T; readonly nodesUsed: number } {
+  const { value: validated, nodesUsed } = validateGErrorJSONWithStats(
+    raw,
+    options,
+    foreignRealmRecords,
+  )
+  return {
+    error: reconstructNode(validated, createGError),
+    nodesUsed,
+  }
+}
+
 /**
  * Validates `raw` as canonical `GErrorJSON` and reconstructs a `GError`.
  */
@@ -80,6 +97,5 @@ export function deserializeGError<T extends Error>(
   createGError: DeserializedGErrorFactory<T>,
   options?: ValidationOptions,
 ): T {
-  const validated = validateGErrorJSON(raw, options)
-  return reconstructNode(validated, createGError)
+  return deserializeGErrorWithStats(raw, createGError, options).error
 }

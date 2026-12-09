@@ -4,13 +4,15 @@
  * Owns safe property inspection, primitive/object classification, and bounded
  * cycle-safe traversal for `GError.from()`. Never infers canonical RPC codes
  * from Node error codes or arbitrary `.code` fields, and never executes remote
- * constructors or `toJSON` hooks. Wraps non-aggregate native `Error`s with
- * `cause: original` and preserves `AggregateError` members and plain-object
- * diagnostics in private metadata.
+ * constructors, and calls `toJSON` once on native errors that have one (the
+ * result is used only if it validates as `GErrorJSON`). Wraps non-aggregate
+ * native `Error`s with `cause: original` and preserves `AggregateError` members
+ * and plain-object diagnostics in private metadata.
  */
 
 import { Code } from './code.ts'
 import type { ErrorDiagnostics, GErrorOptions } from './data.ts'
+import { deserializeGErrorWithStats } from './deserialize.ts'
 import { DEFAULT_MAX_DEPTH, DEFAULT_MAX_ERRORS, DEFAULT_MAX_NODES } from './limits.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
 
@@ -245,6 +247,37 @@ export function normalizeToGError<T extends Error>(
     }
 
     if (isNativeError(value) && !isAggregateErrorInstance(value)) {
+      const toJsonProp = safeReadProperty(value, 'toJSON')
+      if (toJsonProp.present && typeof toJsonProp.value === 'function') {
+        try {
+          const rawSnapshot = toJsonProp.value.call(value, {
+            diagnostics: 'include',
+            overflow: 'throw',
+          })
+          const remainingBudget = budget.remainingNodes + 1
+          const remainingDepth = Math.max(1, DEFAULT_MAX_DEPTH - depth)
+          const { error: bridged, nodesUsed } = deserializeGErrorWithStats(
+            rawSnapshot,
+            createGError,
+            {
+              maxNodes: remainingBudget,
+              maxDepth: remainingDepth,
+            },
+            true,
+          )
+          if (
+            depth >= DEFAULT_MAX_DEPTH &&
+            (bridged.cause !== undefined ||
+              (bridged as { readonly errors?: readonly unknown[] }).errors !== undefined)
+          ) {
+            throw new RangeError('Bridged GError exceeds depth budget')
+          }
+          budget.remainingNodes -= Math.max(0, nodesUsed - 1)
+          return bridged
+        } catch {
+          // Fall through to standard native-Error wrapping so GError.from() stays total
+        }
+      }
       const nameProp = safeReadProperty(value, 'name')
       let code: Code = Code.Unknown
       if (nameProp.present) {

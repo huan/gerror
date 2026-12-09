@@ -174,4 +174,158 @@ describe('GError.from()', () => {
     const proxied = new Proxy(new DOMException('p', 'AbortError'), {})
     assert.equal(GError.from(proxied).code, Code.Unknown)
   })
+
+  it('bridges foreign-copy and cross-realm GError instances in GError.from() without relaxing isGError()', async () => {
+    // Simulated foreign GError (Error subclass with toJSON, no #isGError brand)
+    class ForeignGError extends Error {
+      code = Code.NotFound
+      override name = 'ForeignPuppetError'
+      toJSON(opts?: { diagnostics?: string }) {
+        return {
+          version: 1,
+          code: this.code,
+          message: this.message,
+          details: [{ typeUrl: 'type.googleapis.com/acme.v1.Info', value: 'AQ==' }],
+          ...(opts?.diagnostics === 'include'
+            ? { diagnostics: { name: this.name, stack: this.stack } }
+            : {}),
+        }
+      }
+    }
+    const foreign = new ForeignGError('contact c1 missing')
+    assert.equal(GError.isGError(foreign), false)
+    const bridged = GError.from(foreign)
+    assert.equal(GError.isGError(bridged), true)
+    assert.equal(bridged.code, Code.NotFound)
+    assert.equal(bridged.message, 'contact c1 missing')
+    assert.equal(bridged.details.length, 1)
+    assert.equal(bridged.diagnostics?.name, 'ForeignPuppetError')
+
+    // Throwing or non-GError toJSON() falls back cleanly to standard Unknown wrap
+    class BadToJsonError extends Error {
+      toJSON() {
+        return { arbitrary: true }
+      }
+    }
+    const fromBadJson = GError.from(new BadToJsonError('bad'))
+    assert.equal(fromBadJson.code, Code.Unknown)
+    assert.equal(fromBadJson.message, 'bad')
+
+    class ThrowingToJsonError extends Error {
+      toJSON() {
+        throw new RangeError('overflow')
+      }
+    }
+    const fromThrowJson = GError.from(new ThrowingToJsonError('boom'))
+    assert.equal(fromThrowJson.code, Code.Unknown)
+    assert.equal(fromThrowJson.message, 'boom')
+
+    // Plain object (not Error.isError) with valid GErrorJSON toJSON() is NOT bridged
+    const plainSpoof = {
+      name: 'GError',
+      message: 'spoof',
+      toJSON: () => ({ version: 1, code: Code.NotFound, message: 'spoof', details: [] }),
+    }
+    assert.equal(GError.from(plainSpoof).code, Code.Unknown)
+
+    // Real cross-realm GError-like Error via node:vm
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const vm = await import('node:vm')
+      const crossRealm = vm.runInNewContext(`
+        Object.assign(new Error('cross-realm'), {
+          name: 'GError',
+          toJSON: () => ({ version: 1, code: 7, message: 'cross-realm', details: [] }),
+        })
+      `)
+      const restored = GError.from(crossRealm)
+      assert.equal(GError.isGError(restored), true)
+      assert.equal(restored.code, Code.PermissionDenied)
+      assert.equal(restored.message, 'cross-realm')
+
+      // Public GError.fromJSON() stays strict even if an unknown option is passed at runtime
+      const crossRealmSnapshot = crossRealm.toJSON()
+      assert.throws(() => GError.fromJSON(crossRealmSnapshot), TypeError)
+      assert.throws(
+        () => GError.fromJSON(crossRealmSnapshot, { foreignRealmRecords: true } as never),
+        TypeError,
+      )
+    }
+
+    // 33 bridged foreign GError members share the normalization node budget cleanly
+    class TenNodeForeignGError extends Error {
+      toJSON() {
+        return {
+          version: 1,
+          code: Code.NotFound,
+          message: 'foreign-10',
+          details: [],
+          cause: { kind: 'value', value: [1, 2, 3, 4, 5, 6, 7, 8] }, // 1 + 1 + 8 = 10 nodes
+        }
+      }
+    }
+    const thirtyThreeForeign = new AggregateError(
+      Array.from({ length: 33 }, () => new TenNodeForeignGError('m')),
+      'batch',
+    )
+    const boundedBatch = GError.from(thirtyThreeForeign)
+    assert.equal(boundedBatch.errors?.length, 19)
+    assert.equal(
+      boundedBatch.errors?.filter((e) => (e as GError).code === Code.NotFound).length,
+      12,
+    )
+
+    // Nested toJSON() inside a foreign snapshot is never executed during bridging
+    let nestedToJsonCalled = false
+    class NestedHookError extends Error {
+      toJSON() {
+        return {
+          version: 1,
+          code: Code.NotFound,
+          message: 'nested-hook',
+          details: [],
+          cause: {
+            kind: 'value',
+            value: {
+              toJSON() {
+                nestedToJsonCalled = true
+                return { sneaky: true }
+              },
+            },
+          },
+        }
+      }
+    }
+    const nestedHookErr = new NestedHookError('nested-hook')
+    const bridgedNestedHook = GError.from(nestedHookErr)
+    assert.equal(nestedToJsonCalled, false)
+    assert.equal(bridgedNestedHook.code, Code.Unknown)
+    assert.equal(bridgedNestedHook.cause, nestedHookErr)
+
+    // Indexed getter on a foreign snapshot array is never invoked and falls back cleanly
+    let indexedGetterCalls = 0
+    const getterArr: unknown[] = []
+    Object.defineProperty(getterArr, '0', {
+      enumerable: true,
+      get() {
+        indexedGetterCalls += 1
+        return 1
+      },
+    })
+    class IndexedGetterError extends Error {
+      toJSON() {
+        return {
+          version: 1,
+          code: Code.NotFound,
+          message: 'indexed-getter',
+          details: [],
+          cause: { kind: 'value', value: getterArr },
+        }
+      }
+    }
+    const indexedGetterErr = new IndexedGetterError('indexed-getter')
+    const bridgedIndexedGetter = GError.from(indexedGetterErr)
+    assert.equal(indexedGetterCalls, 0)
+    assert.equal(bridgedIndexedGetter.code, Code.Unknown)
+    assert.equal(bridgedIndexedGetter.cause, indexedGetterErr)
+  })
 })

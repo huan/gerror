@@ -242,5 +242,28 @@ describe('GError.from()', () => {
       assert.equal(restored.code, Code.PermissionDenied)
       assert.equal(restored.message, 'cross-realm')
     }
+
+    // 33 bridged foreign GError members share the normalization node budget cleanly
+    class TenNodeForeignGError extends Error {
+      toJSON() {
+        return {
+          version: 1,
+          code: Code.NotFound,
+          message: 'foreign-10',
+          details: [],
+          cause: { kind: 'value', value: [1, 2, 3, 4, 5, 6, 7, 8] }, // 1 + 1 + 8 = 10 nodes
+        }
+      }
+    }
+    const thirtyThreeForeign = new AggregateError(
+      Array.from({ length: 33 }, () => new TenNodeForeignGError('m')),
+      'batch',
+    )
+    const boundedBatch = GError.from(thirtyThreeForeign)
+    assert.equal(boundedBatch.errors?.length, 19)
+    assert.equal(
+      boundedBatch.errors?.filter((e) => (e as GError).code === Code.NotFound).length,
+      12,
+    )
   })
 })

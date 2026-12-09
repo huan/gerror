@@ -4,14 +4,14 @@
  * Owns safe property inspection, primitive/object classification, and bounded
  * cycle-safe traversal for `GError.from()`. Never infers canonical RPC codes
  * from Node error codes or arbitrary `.code` fields, and never executes remote
- * constructors or arbitrary `toJSON` hooks (except validated foreign `GError` snapshots
- * via `deserializeGError`). Wraps non-aggregate native `Error`s with
- * `cause: original` and preserves `AggregateError` members and plain-object
- * diagnostics in private metadata.
+ * constructors, and calls `toJSON` once on native errors that have one (the
+ * result is used only if it validates as `GErrorJSON`). Wraps non-aggregate
+ * native `Error`s with `cause: original` and preserves `AggregateError` members
+ * and plain-object diagnostics in private metadata.
  */
 
 import { Code } from './code.ts'
-import type { ErrorDiagnostics, GErrorOptions } from './data.ts'
+import type { ErrorDiagnostics, GErrorJSON, GErrorOptions } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
 import { DEFAULT_MAX_DEPTH, DEFAULT_MAX_ERRORS, DEFAULT_MAX_NODES } from './limits.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
@@ -184,6 +184,42 @@ export function normalizeAggregateMembers<T extends Error>(
   return aggregateErrors.length > 0 ? aggregateErrors : undefined
 }
 
+export function countValueNodes(value: unknown): number {
+  if (value === null || typeof value !== 'object') {
+    return 1
+  }
+  let count = 1
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      count += countValueNodes(item)
+    }
+  } else {
+    for (const val of Object.values(value)) {
+      count += countValueNodes(val)
+    }
+  }
+  return count
+}
+
+function countGErrorJsonNodes(json: GErrorJSON): number {
+  let count = 1
+  if (json.cause !== undefined) {
+    if (json.cause.kind === 'error') {
+      count += countGErrorJsonNodes(json.cause.error)
+    } else if (json.cause.kind === 'value') {
+      count += countValueNodes(json.cause.value)
+    } else {
+      count += 1
+    }
+  }
+  if (json.errors !== undefined) {
+    for (const member of json.errors) {
+      count += countGErrorJsonNodes(member)
+    }
+  }
+  return count
+}
+
 export function isNativeError(value: unknown): value is Error {
   try {
     return typeof Error.isError === 'function' ? Error.isError(value) : value instanceof Error
@@ -250,11 +286,25 @@ export function normalizeToGError<T extends Error>(
       const toJsonProp = safeReadProperty(value, 'toJSON')
       if (toJsonProp.present && typeof toJsonProp.value === 'function') {
         try {
-          const snapshot = toJsonProp.value.call(value, {
+          const rawSnapshot = toJsonProp.value.call(value, {
             diagnostics: 'include',
             overflow: 'throw',
           })
-          return deserializeGError(snapshot, createGError)
+          const plainSnapshot = JSON.parse(JSON.stringify(rawSnapshot))
+          const remainingBudget = budget.remainingNodes + 1
+          const remainingDepth = Math.max(1, DEFAULT_MAX_DEPTH - depth)
+          const bridged = deserializeGError(plainSnapshot, createGError, {
+            maxNodes: remainingBudget,
+            maxDepth: remainingDepth,
+          })
+          if (
+            depth >= DEFAULT_MAX_DEPTH &&
+            (plainSnapshot.cause !== undefined || plainSnapshot.errors !== undefined)
+          ) {
+            throw new RangeError('Bridged GError exceeds depth budget')
+          }
+          budget.remainingNodes -= Math.max(0, countGErrorJsonNodes(plainSnapshot) - 1)
+          return bridged
         } catch {
           // Fall through to standard native-Error wrapping so GError.from() stays total
         }

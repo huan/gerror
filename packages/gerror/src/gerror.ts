@@ -11,7 +11,7 @@ import { assertCode, Code } from './code.ts'
 import type {
   ErrorDetail,
   ErrorDiagnostics,
-  GErrorData,
+  GErrorJSON,
   GErrorOptions,
   SerializationOptions,
   ValidationOptions,
@@ -58,7 +58,7 @@ function copyDetails(details: readonly ErrorDetail[] | undefined): readonly Erro
 
 /**
  * Universal error bridging native ECMAScript `Error`, Google RPC `Code`
- * semantics, and plain JSON-serializable `GErrorData`.
+ * semantics, and plain JSON-serializable `GErrorJSON`.
  */
 export class GError extends Error {
   /**
@@ -92,7 +92,7 @@ export class GError extends Error {
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
    *   `options.details` is malformed or has invalid Base64 `value`.
    */
-  constructor(message: string, options?: GErrorOptions) {
+  constructor(message?: string, options?: GErrorOptions) {
     const hasCause =
       (typeof options === 'object' || typeof options === 'function') &&
       options !== null &&
@@ -109,7 +109,7 @@ export class GError extends Error {
 
   /**
    * Read-only view of aggregate member errors when normalized from an
-   * `AggregateError` or deserialized from `GErrorData.errors`.
+   * `AggregateError` or deserialized from `GErrorJSON.errors`.
    */
   get errors(): readonly Error[] | undefined {
     const stored = getGErrorMetadata(this)?.errors
@@ -118,7 +118,7 @@ export class GError extends Error {
 
   /**
    * Read-only view of original or remote diagnostic metadata (`name`, `stack`,
-   * `originalCode`) when captured by `GError.from()` or `GError.fromData()`.
+   * `originalCode`) when captured by `GError.from()` or `GError.fromJSON()`.
    */
   get diagnostics(): ErrorDiagnostics | undefined {
     const stored = getGErrorMetadata(this)?.diagnostics
@@ -159,75 +159,49 @@ export class GError extends Error {
   }
 
   /**
-   * Validates untrusted canonical `GErrorData` and reconstructs a `GError`.
+   * Validates untrusted `GErrorJSON` (either a plain object or a JSON string)
+   * and reconstructs a `GError`.
    *
    * Never executes remote constructors or overwrites the locally generated
    * `stack`. Remote diagnostics are preserved separately when present.
+   * When `json` is a string, enforces `HARD_CAP_MAX_BYTES` (O(1)) before
+   * `JSON.parse()` and applies `ValidationOptions` post-parse, identically to
+   * object input.
    *
    * @throws {TypeError} On invalid schema, version, `Code`, or Base64.
+   * @throws {SyntaxError} When a string `json` is not valid JSON.
    * @throws {RangeError} When depth, node, detail, or byte limits are exceeded.
    */
-  static fromData(data: unknown, options?: ValidationOptions): GError {
-    return deserializeGError(data, (message, opts) => new GError(message, opts), options)
-  }
-
-  /**
-   * Alias of `GError.fromData()`, completing the `toJSON()` ↔ `fromJSON()`
-   * pair alongside `toData()` ↔ `fromData()` and `stringify()` ↔ `parse()`.
-   *
-   * @throws {TypeError} When validation fails.
-   * @throws {RangeError} When resource budgets are exceeded.
-   */
-  static fromJSON(data: unknown, options?: ValidationOptions): GError {
-    return GError.fromData(data, options)
-  }
-
-  /**
-   * Parses a JSON string and validates it as canonical `GErrorData`.
-   *
-   * @throws {TypeError} When `json` is not a string or fails schema validation.
-   * @throws {SyntaxError} When `json` is not valid JSON.
-   * @throws {RangeError} When resource budgets are exceeded.
-   */
-  static parse(json: string, options?: ValidationOptions): GError {
-    if (typeof json !== 'string') {
-      throw new TypeError('GError.parse() requires a JSON string')
-    }
-    if (json.length > HARD_CAP_MAX_BYTES) {
-      throw new RangeError(
-        `GError.parse() input exceeds maximum size (${HARD_CAP_MAX_BYTES} bytes)`,
+  static fromJSON(json: unknown, options?: ValidationOptions): GError {
+    if (typeof json === 'string') {
+      if (json.length > HARD_CAP_MAX_BYTES) {
+        throw new RangeError(
+          `GError.fromJSON() input exceeds maximum serialized size (${HARD_CAP_MAX_BYTES} bytes)`,
+        )
+      }
+      return deserializeGError(
+        JSON.parse(json),
+        (message, opts) => new GError(message, opts),
+        options,
       )
     }
-    return GError.fromData(JSON.parse(json), options)
+    return deserializeGError(json, (message, opts) => new GError(message, opts), options)
   }
 
   /**
-   * Normalizes `value` to a `GError` and serializes it under `options`
-   * (defaults to `diagnostics: 'omit'`).
-   */
-  static stringify(value: unknown, options?: SerializationOptions): string {
-    return JSON.stringify(GError.from(value).toData(options))
-  }
-
-  /**
-   * Returns a detached, plain JSON-safe `GErrorData` snapshot (`version: 1`).
+   * Returns a detached, plain JSON-safe `GErrorJSON` snapshot (`version: 1`).
    *
    * Diagnostics (`name`, `stack`, `originalCode`) are omitted by default
-   * unless `options.diagnostics === 'include'`.
+   * unless `options.diagnostics === 'include'`, and `overflow` defaults to
+   * `'degrade'` so direct `toJSON()` and `JSON.stringify()` calls never crash
+   * loggers (pass `{ overflow: 'throw' }` for strict failure).
    *
-   * @throws {TypeError} When `this.code` was overridden to an invalid code
-   *   (even under `overflow: 'degrade'`).
+   * @throws {TypeError} When `options` is invalid or `this.code` was overridden
+   *   to an invalid code (even under `overflow: 'degrade'`).
    */
-  toData(options?: SerializationOptions): GErrorData {
+  toJSON(optionsOrKey?: SerializationOptions | string): GErrorJSON {
+    const options = typeof optionsOrKey === 'string' ? undefined : optionsOrKey
     return serializeGError(this, options)
-  }
-
-  /**
-   * Returns `this.toData({ overflow: 'degrade' })` with the default safe
-   * disclosure policy (`diagnostics: 'omit'`).
-   */
-  toJSON(): GErrorData {
-    return this.toData({ overflow: 'degrade' })
   }
 }
 

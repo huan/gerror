@@ -1,5 +1,5 @@
 /**
- * Bounded, disclosure-aware serialization of `GError` into `GErrorData`.
+ * Bounded, disclosure-aware serialization of `GError` into `GErrorJSON`.
  *
  * Owns recursive `toData()` conversion with active-path `WeakSet` cycle
  * detection, shared node budgets, UTF-8 byte limits, `detailPolicy` execution
@@ -11,7 +11,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
-  GErrorData,
+  GErrorJSON,
   JsonValue,
   SerializationOptions,
 } from './data.ts'
@@ -245,7 +245,7 @@ function serializeErrorNode(
   depth: number,
   ctx: SerializeContext,
   skipDiagnostics = false,
-): GErrorData {
+): GErrorJSON {
   ctx.remainingNodes -= 1
   if (ctx.remainingNodes < 0) {
     throwBudgetError(ctx, `Serialization exceeded maximum node budget (${ctx.policy.maxNodes})`)
@@ -293,7 +293,7 @@ function serializeErrorNode(
       meta?.errors ??
       (err instanceof AggregateError && Array.isArray(err.errors) ? err.errors : undefined)
 
-    let errors: GErrorData[] | undefined
+    let errors: GErrorJSON[] | undefined
     if (memberErrors !== undefined && memberErrors.length > 0) {
       if (memberErrors.length > DEFAULT_MAX_ERRORS) {
         throwBudgetError(ctx, `Aggregate errors exceed maximum count (${DEFAULT_MAX_ERRORS})`)
@@ -329,11 +329,11 @@ function serializeErrorNode(
   }
 }
 
-function buildDegradedGErrorData(
+function buildDegradedGErrorJSON(
   error: Error,
   maxBytes: number,
   causePolicy: 'redact' | 'include',
-): GErrorData {
+): GErrorJSON {
   const { code } = readGErrorFields(error)
   const rawMessage = typeof error.message === 'string' ? error.message : ''
   const meta = getGErrorMetadata(error)
@@ -349,7 +349,7 @@ function buildDegradedGErrorData(
     cause = { kind: 'omitted', reason: 'size-limit' }
   }
 
-  const makeEnvelope = (message: string): GErrorData => ({
+  const makeEnvelope = (message: string): GErrorJSON => ({
     version: 1,
     code,
     message,
@@ -362,10 +362,10 @@ function buildDegradedGErrorData(
 }
 
 /**
- * Serializes a `GError` into a detached, JSON-safe `GErrorData` snapshot
+ * Serializes a `GError` into a detached, JSON-safe `GErrorJSON` snapshot
  * enforcing disclosure policy, resource budgets, and Base64/UTF-8 limits.
  */
-export function serializeGError(error: Error, options?: SerializationOptions): GErrorData {
+export function serializeGError(error: Error, options?: SerializationOptions): GErrorJSON {
   const policy = resolveSerializationPolicy(options)
   const ctx: SerializeContext = {
     policy,
@@ -376,12 +376,12 @@ export function serializeGError(error: Error, options?: SerializationOptions): G
     const data = serializeErrorNode(error, 0, ctx)
     const totalBytes = utf8ByteLength(JSON.stringify(data))
     if (totalBytes > policy.maxBytes) {
-      throwBudgetError(ctx, `Serialized GErrorData exceeds maxBytes (${policy.maxBytes})`)
+      throwBudgetError(ctx, `Serialized GErrorJSON exceeds maxBytes (${policy.maxBytes})`)
     }
     return data
   } catch (err) {
     if (policy.overflow === 'degrade' && ctx.budgetError !== undefined && err === ctx.budgetError) {
-      return buildDegradedGErrorData(error, policy.maxBytes, policy.cause)
+      return buildDegradedGErrorJSON(error, policy.maxBytes, policy.cause)
     }
     throw err
   }

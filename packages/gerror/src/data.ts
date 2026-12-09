@@ -1,7 +1,7 @@
 /**
  * Canonical public data and options types for GError.
  *
- * Owns the plain JSON-safe `GErrorData` schema (`version: 1`) and the
+ * Owns the plain JSON-safe `GErrorJSON` schema (`version: 1`) and the
  * `GErrorOptions` / `SerializationOptions` contracts shared across runtime,
  * JSON/Redux/CQRS, and wire adapters. Pure type definitions only.
  */
@@ -43,7 +43,7 @@ export interface ErrorDiagnostics {
  * Bounded, loss-aware representation of an error cause.
  */
 export type ErrorCause =
-  | { readonly kind: 'error'; readonly error: GErrorData }
+  | { readonly kind: 'error'; readonly error: GErrorJSON }
   | { readonly kind: 'value'; readonly value: JsonValue }
   | {
       readonly kind: 'omitted'
@@ -56,14 +56,14 @@ export type ErrorCause =
  * Safe for `JSON.stringify`, Redux state/actions, CQRS messages, and event
  * sourcing replay without runtime class prototypes or non-JSON values.
  */
-export interface GErrorData {
+export interface GErrorJSON {
   readonly version: 1
   readonly code: Code
   readonly message: string
   readonly details: readonly ErrorDetail[]
   readonly diagnostics?: ErrorDiagnostics
   readonly cause?: ErrorCause
-  readonly errors?: readonly GErrorData[]
+  readonly errors?: readonly GErrorJSON[]
 }
 
 /**
@@ -89,8 +89,7 @@ export interface SerializationOptions {
 }
 
 /**
- * Resource budget options accepted by `GError.fromData()`, `GError.fromJSON()`,
- * and `GError.parse()` (clamped to hard caps).
+ * Resource budget options accepted by `GError.fromJSON()` (clamped to hard caps).
  */
 export interface ValidationOptions {
   readonly maxDepth?: number

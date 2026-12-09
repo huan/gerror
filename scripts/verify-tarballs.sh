@@ -85,7 +85,7 @@ for (const pkg of ['gerror', 'gerror-protobuf', 'gerror-connect']) {
 }
 
 const err = new GError('packed test', { code: Code.NotFound, cause: { id: 42 } })
-const parsed = GError.parse(GError.stringify(err))
+const parsed = GError.fromJSON(JSON.stringify(err))
 const fromProto = fromStatus(toStatus(parsed, { cause: 'include' }))
 const fromConnect = fromConnectError(toConnectError(fromProto, { cause: 'include' }))
 

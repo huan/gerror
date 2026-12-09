@@ -1,9 +1,9 @@
 /**
- * Executable example: Redux / CQRS / Event Sourcing with `GError` and `GErrorData`.
+ * Executable example: Redux / CQRS / Event Sourcing with `GError` and `GErrorJSON`.
  */
 
 import assert from 'node:assert/strict'
-import { Code, GError, type GErrorData } from 'gerror'
+import { Code, GError, type GErrorJSON } from 'gerror'
 
 function isPlainJson (value: unknown): boolean {
   if (value === null || typeof value !== 'object') {
@@ -25,7 +25,7 @@ const failure = new GError('Puppet startup failed', {
 })
 
 // 1. Dispatch plain serializable data in Redux / CQRS
-const data: GErrorData = GError.from(failure).toData()
+const data: GErrorJSON = GError.from(failure).toJSON()
 assert.equal(isPlainJson(data), true)
 assert.equal(data.diagnostics, undefined)
 
@@ -37,9 +37,9 @@ const action = {
 
 // 2. Persist and replay without throwing
 const persisted = JSON.stringify(action.payload)
-const replayed = GError.parse(persisted)
+const replayed = GError.fromJSON(persisted)
 assert.equal(replayed instanceof GError, true)
 assert.equal(replayed.code, Code.Unavailable)
-assert.deepEqual(replayed.toData(), data)
+assert.deepEqual(replayed.toJSON(), data)
 
 console.log('redux-cqrs example passed')

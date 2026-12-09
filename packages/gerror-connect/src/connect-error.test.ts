@@ -80,8 +80,8 @@ describe('gerror-connect', () => {
     assert.equal(gerr.details.length, 1)
     assert.equal(gerr.details[0]?.typeUrl, 'type.googleapis.com/acme.v1.CustomDetail')
 
-    // Ensure auth headers/cookies never leak into GErrorData
-    const serialized = JSON.stringify(gerr.toData({ diagnostics: 'include' }))
+    // Ensure auth headers/cookies never leak into GErrorJSON
+    const serialized = JSON.stringify(gerr.toJSON({ diagnostics: 'include' }))
     assert.equal(serialized.includes('super-secret-token'), false)
     assert.equal(serialized.includes('session=abc'), false)
 
@@ -209,14 +209,14 @@ describe('gerror-connect', () => {
       cause: () => {},
     })
     const combinedData = {
-      ...withOmittedCause.toData(),
-      errors: agg.toData().errors,
+      ...withOmittedCause.toJSON(),
+      errors: agg.toJSON().errors,
     }
-    const connectErr = toConnectError(GError.fromData(combinedData), { cause: 'include' })
+    const connectErr = toConnectError(GError.fromJSON(combinedData), { cause: 'include' })
     connectErr.cause = new Error('local connect cause')
 
     const restored = fromConnectError(connectErr)
-    const restoredData = restored.toData()
+    const restoredData = restored.toJSON()
     assert.deepEqual(restoredData.cause, { kind: 'omitted', reason: 'unsupported-value' })
     assert.equal(restoredData.errors?.length, 1)
 
@@ -224,7 +224,7 @@ describe('gerror-connect', () => {
     const aggConnect = toConnectError(agg)
     aggConnect.cause = new Error('local agg cause')
     const restoredAgg = fromConnectError(aggConnect)
-    assert.equal(restoredAgg.toData().errors?.length, 1)
+    assert.equal(restoredAgg.toJSON().errors?.length, 1)
     assert.equal((restoredAgg.cause as GError).message, 'local agg cause')
   })
 
@@ -246,7 +246,7 @@ describe('gerror-connect', () => {
       new GError('Save failed', { code: Code.Unavailable, cause: dbCause }),
     )
     assert.equal(defaultConnect.cause, dbCause)
-    assert.deepEqual(fromConnectError(defaultConnect).toData().cause, {
+    assert.deepEqual(fromConnectError(defaultConnect).toJSON().cause, {
       kind: 'omitted',
       reason: 'redacted',
     })
@@ -446,8 +446,8 @@ describe('gerror-connect', () => {
     const strictValid = fromConnectError(validErr)
     const fallbackValid = fromConnectError(validErr, { onInvalid: 'fallback' })
     assert.deepEqual(
-      fallbackValid.toData({ diagnostics: 'include' }),
-      strictValid.toData({ diagnostics: 'include' }),
+      fallbackValid.toJSON({ diagnostics: 'include' }),
+      strictValid.toJSON({ diagnostics: 'include' }),
     )
 
     // 3. Distinguishing test: 1 valid detail + 1 malformed ErrorContext throws in strict, drops ALL details in fallback
@@ -472,8 +472,8 @@ describe('gerror-connect', () => {
     assert.deepEqual(mixedFallback.details, [])
     assert.equal(mixedFallback.cause, undefined)
     assert.equal(mixedFallback.diagnostics, undefined)
-    assert.equal(mixedFallback.toData({ diagnostics: 'include' }).diagnostics, undefined)
-    assert.doesNotThrow(() => mixedFallback.toData())
+    assert.equal(mixedFallback.toJSON({ diagnostics: 'include' }).diagnostics, undefined)
+    assert.doesNotThrow(() => mixedFallback.toJSON())
 
     // 4. Oversized multi-byte UTF-8 rawMessage and noncanonical code are bounded/normalized
     const hugeRaw = new ConnectError('😀'.repeat(3000), 999 as ConnectCode)
@@ -485,7 +485,7 @@ describe('gerror-connect', () => {
     assert.ok(encoder.encode(boundedFallback.message).byteLength <= 8192)
     assert.deepEqual(boundedFallback.details, [])
     assert.equal(boundedFallback.cause, undefined)
-    assert.doesNotThrow(() => boundedFallback.toData())
+    assert.doesNotThrow(() => boundedFallback.toJSON())
 
     // 5. Caller-owned getter exceptions (even TypeError/RangeError sentinels) propagate in fallback mode
     for (const sentinel of [
@@ -624,7 +624,7 @@ describe('gerror-connect', () => {
         const gerr = fromConnectError(err)
         assert.equal(gerr.code, Code.Unavailable)
         assert.equal(gerr.message, 'upstream unavailable')
-        assert.equal(gerr.toData({ diagnostics: 'include' }).diagnostics, undefined)
+        assert.equal(gerr.toJSON({ diagnostics: 'include' }).diagnostics, undefined)
         return true
       },
     )

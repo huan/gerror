@@ -60,11 +60,11 @@ describe('Chromium browser compatibility', () => {
         if (!GError.isGError(err)) {
           throw new Error('isGError failed')
         }
-        const data = err.toData()
+        const data = err.toJSON()
         if (data.diagnostics !== undefined) {
           throw new Error('diagnostics should be omitted by default')
         }
-        const restored = GError.parse(GError.stringify(err))
+        const restored = GError.fromJSON(JSON.stringify(err))
         if (restored.code !== Code.NotFound || restored.message !== 'browser failure') {
           throw new Error('round-trip mismatch')
         }
@@ -74,7 +74,7 @@ describe('Chromium browser compatibility', () => {
           throw new Error('protobuf browser round-trip mismatch')
         }
         const normalized = GError.from(new AggregateError([new Error('a')], 'agg'))
-        if (normalized.toData().errors?.length !== 1) {
+        if (normalized.toJSON().errors?.length !== 1) {
           throw new Error('aggregate mismatch')
         }
         window.__GERROR_RESULT__ = { ok: true, code: fromProto.code }

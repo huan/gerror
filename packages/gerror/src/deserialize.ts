@@ -1,15 +1,15 @@
 /**
- * Deserialization of canonical `GErrorData` into local `GError` instances.
+ * Deserialization of canonical `GErrorJSON` into local `GError` instances.
  *
- * Validates untrusted input via `validateGErrorData()`, reconstructs `GError`
+ * Validates untrusted input via `validateGErrorJSON()`, reconstructs `GError`
  * without executing remote constructors or overwriting local `stack`, and
  * preserves remote diagnostics, aggregate members, and omitted-cause markers
  * in private metadata.
  */
 
-import type { GErrorData, GErrorOptions, JsonValue, ValidationOptions } from './data.ts'
+import type { GErrorJSON, GErrorOptions, JsonValue, ValidationOptions } from './data.ts'
 import { type GErrorMetadata, setGErrorMetadata } from './metadata.ts'
-import { validateGErrorData } from './validate.ts'
+import { validateGErrorJSON } from './validate.ts'
 
 export type DeserializedGErrorFactory<T extends Error> = (
   message: string,
@@ -31,7 +31,7 @@ function cloneJsonValue(value: JsonValue): JsonValue {
 }
 
 function reconstructNode<T extends Error>(
-  data: GErrorData,
+  data: GErrorJSON,
   createGError: DeserializedGErrorFactory<T>,
 ): T {
   let hasCause = false
@@ -73,13 +73,13 @@ function reconstructNode<T extends Error>(
 }
 
 /**
- * Validates `raw` as canonical `GErrorData` and reconstructs a `GError`.
+ * Validates `raw` as canonical `GErrorJSON` and reconstructs a `GError`.
  */
 export function deserializeGError<T extends Error>(
   raw: unknown,
   createGError: DeserializedGErrorFactory<T>,
   options?: ValidationOptions,
 ): T {
-  const validated = validateGErrorData(raw, options)
+  const validated = validateGErrorJSON(raw, options)
   return reconstructNode(validated, createGError)
 }

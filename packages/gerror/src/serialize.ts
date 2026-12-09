@@ -376,7 +376,7 @@ function serializeErrorNode(
       throwBudgetError(ctx, `GError.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
     }
 
-    if (rawDetails.length + (replacementDetail !== undefined ? 1 : 0) > DEFAULT_MAX_DETAILS) {
+    if (rawDetails.length > DEFAULT_MAX_DETAILS) {
       throwBudgetError(ctx, `GError.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
     }
 
@@ -389,6 +389,9 @@ function serializeErrorNode(
     }
     if (replacementDetail !== undefined) {
       details.push(replacementDetail)
+    }
+    if (details.length > DEFAULT_MAX_DETAILS) {
+      throwBudgetError(ctx, `GError.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
     }
     assertNoErrorInfoConflict(info, details)
 

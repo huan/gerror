@@ -1227,4 +1227,118 @@ describe('gerror-protobuf', () => {
     assert.equal(opaqueReplacement.info, undefined)
     assert.equal(opaqueReplacement.details.length, 1)
   })
+
+  it('supports detailPolicy unpacking, redacting metadata.token, and re-encoding across toJSON and toStatus', () => {
+    const err = new GError('auth failure', {
+      code: Code.Unauthenticated,
+      info: {
+        domain: 'auth.wechaty.dev',
+        reason: 'TOKEN_EXPIRED',
+        metadata: { token: 'secret-jwt-123', requestId: 'req-42' },
+      },
+    })
+
+    const redactTokenPolicy = (detail: { typeUrl: string; value: string }) => {
+      if (detail.typeUrl !== 'type.googleapis.com/google.rpc.ErrorInfo') {
+        return detail
+      }
+      const unpacked = unpackDetail(detail, ErrorInfoSchema)
+      assert.ok(unpacked)
+      const { token: _removed, ...restMeta } = unpacked.metadata
+      const redacted = create(ErrorInfoSchema, {
+        domain: unpacked.domain,
+        reason: unpacked.reason,
+        metadata: restMeta,
+      })
+      return packDetail(ErrorInfoSchema, redacted)
+    }
+
+    const json = err.toJSON({ detailPolicy: redactTokenPolicy })
+    assert.equal(json.info, undefined)
+    assert.equal(json.details.length, 1)
+    const jsonUnpacked = unpackDetail(json.details[0]!, ErrorInfoSchema)
+    assert.ok(jsonUnpacked)
+    assert.equal(jsonUnpacked.reason, 'TOKEN_EXPIRED')
+    assert.equal(jsonUnpacked.domain, 'auth.wechaty.dev')
+    assert.deepEqual(jsonUnpacked.metadata, { requestId: 'req-42' })
+    assert.equal('token' in jsonUnpacked.metadata, false)
+
+    const status = toStatus(err, { detailPolicy: redactTokenPolicy })
+    assert.equal(status.details.length, 1)
+    const wireBytes = status.details[0]!.value
+    const wireUnpacked = fromBinary(ErrorInfoSchema, wireBytes)
+    assert.equal(wireUnpacked.reason, 'TOKEN_EXPIRED')
+    assert.equal(wireUnpacked.domain, 'auth.wechaty.dev')
+    assert.deepEqual(wireUnpacked.metadata, { requestId: 'req-42' })
+    assert.equal('token' in wireUnpacked.metadata, false)
+
+    const restored = fromStatus(status)
+    assert.deepEqual(restored.info, {
+      domain: 'auth.wechaty.dev',
+      reason: 'TOKEN_EXPIRED',
+      metadata: { requestId: 'req-42' },
+    })
+    assert.deepEqual(restored.details, [])
+  })
+
+  it('encodes multi-byte UTF-8, >=128B varint, out-of-order keys, empty metadata values, and 32-entry ~10 KiB info identically to protobuf', () => {
+    const captured: Array<{ typeUrl: string; value: string }> = []
+    const capturePolicy = (detail: { typeUrl: string; value: string }) => {
+      captured.push(detail)
+      return detail
+    }
+
+    const longValue = 'x'.repeat(200) // >= 128B triggers 2-byte length varint
+    const richErr = new GError('utf8-and-varint', {
+      code: Code.InvalidArgument,
+      info: {
+        domain: 'api.微信.example',
+        reason: 'ERR_校验_🚀',
+        metadata: {
+          zeta: 'last-inserted-first',
+          alpha: longValue,
+          emptyVal: '',
+          unicodeKey: '值-🎉',
+        },
+      },
+    })
+
+    captured.length = 0
+    richErr.toJSON({ detailPolicy: capturePolicy })
+    assert.equal(captured.length, 1)
+    const unpackedRich = unpackDetail(captured[0]!, ErrorInfoSchema)
+    assert.ok(unpackedRich)
+    assert.equal(unpackedRich.reason, 'ERR_校验_🚀')
+    assert.equal(unpackedRich.domain, 'api.微信.example')
+    assert.deepEqual(unpackedRich.metadata, {
+      alpha: longValue,
+      emptyVal: '',
+      unicodeKey: '值-🎉',
+      zeta: 'last-inserted-first',
+    })
+
+    // 32-entry metadata ~10 KiB boundary (under DEFAULT_MAX_INFO_BYTES = 12288)
+    const thirtyTwoEntries: Record<string, string> = {}
+    for (let i = 0; i < 32; i++) {
+      thirtyTwoEntries[`k${String(31 - i).padStart(2, '0')}`] = 'v'.repeat(300)
+    }
+    const maxEntriesErr = new GError('32-entries-10kib', {
+      code: Code.ResourceExhausted,
+      info: {
+        domain: 'quota.wechaty.dev',
+        reason: 'QUOTA_LIMIT',
+        metadata: thirtyTwoEntries,
+      },
+    })
+
+    captured.length = 0
+    maxEntriesErr.toJSON({ detailPolicy: capturePolicy })
+    assert.equal(captured.length, 1)
+    const unpackedMax = unpackDetail(captured[0]!, ErrorInfoSchema)
+    assert.ok(unpackedMax)
+    assert.equal(unpackedMax.reason, 'QUOTA_LIMIT')
+    assert.equal(unpackedMax.domain, 'quota.wechaty.dev')
+    assert.equal(Object.keys(unpackedMax.metadata).length, 32)
+    assert.deepEqual(unpackedMax.metadata, thirtyTwoEntries)
+  })
 })

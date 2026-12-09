@@ -67,6 +67,11 @@ export interface FromConnectErrorOptions {
  * names without custom URL prefixes, so custom `typeUrl` prefixes normalize to
  * `type.googleapis.com/<typeName>` across a Connect hop.
  *
+ * Non-`GError`, non-`ConnectError` inputs are mapped to `Code.Internal` with
+ * message `'internal error'` on the wire and the original value attached
+ * locally as `connectError.cause` (without leaking raw internal messages into
+ * wire `ErrorContext`).
+ *
  * When `error` is an existing `ConnectError`, inbound decoding uses
  * `onInvalid: 'fallback'` under effective `overflow: 'degrade'` (the default)
  * and `onInvalid: 'throw'` under `{ overflow: 'throw' }`. Gateways requiring
@@ -81,12 +86,15 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
   if (effectiveOverflow !== 'throw' && effectiveOverflow !== 'degrade') {
     throw new TypeError(`Invalid overflow option: ${String(effectiveOverflow)}`)
   }
+  const isRawNonGError = !(error instanceof ConnectError) && !GError.isGError(error)
   const gerror =
     error instanceof ConnectError
       ? fromConnectError(error, {
           onInvalid: effectiveOverflow === 'degrade' ? 'fallback' : 'throw',
         })
-      : GError.from(error)
+      : GError.isGError(error)
+        ? error
+        : new GError('internal error', { code: Code.Internal })
   const status = toStatus(gerror, {
     ...options,
     overflow: effectiveOverflow,
@@ -117,7 +125,7 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
     status.code as ConnectCode,
     undefined,
     [],
-    'cause' in gerror ? gerror.cause : undefined,
+    isRawNonGError ? error : 'cause' in gerror ? gerror.cause : undefined,
   )
   for (const detail of orderedDetails) {
     connectError.details.push(detail)

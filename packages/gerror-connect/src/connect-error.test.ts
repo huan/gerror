@@ -666,4 +666,19 @@ describe('gerror-connect', () => {
       )
     }
   })
+
+  it('maps non-GError inputs to Code.Internal "internal error" without leaking wire context', () => {
+    const rawErr = new Error('secret db password')
+    const mapped = toConnectError(rawErr)
+    assert.equal(mapped.code, Code.Internal as unknown as ConnectCode)
+    assert.equal(mapped.rawMessage, 'internal error')
+    assert.equal(mapped.details.length, 0)
+    assert.equal(mapped.cause, rawErr)
+
+    const mappedStr = toConnectError('internal stack leak')
+    assert.equal(mappedStr.code, Code.Internal as unknown as ConnectCode)
+    assert.equal(mappedStr.rawMessage, 'internal error')
+    assert.equal(mappedStr.details.length, 0)
+    assert.equal(mappedStr.cause, 'internal stack leak')
+  })
 })

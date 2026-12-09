@@ -1341,4 +1341,75 @@ describe('gerror-protobuf', () => {
     assert.equal(Object.keys(unpackedMax.metadata).length, 32)
     assert.deepEqual(unpackedMax.metadata, thirtyTwoEntries)
   })
+
+  it('hardens upgradeJSON() against prototype pollution, malformed details/sparse arrays, and extra cause-wrapper keys', () => {
+    const validDetail = packDetail(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'LEGACY_ERR' }),
+    )
+
+    // 1. Polluted Object.prototype properties are ignored by own-property reads
+    const proto = Object.prototype as Record<string, unknown>
+    proto['version'] = 1
+    proto['info'] = { domain: 'evil.example', reason: 'POLLUTED' }
+    let upgradedMissingVersion: GErrorJSON
+    let upgradedMissingInfo: GErrorJSON
+    try {
+      const missingVersion = { code: Code.Internal, message: 'x', details: [] }
+      upgradedMissingVersion = upgradeJSON(missingVersion as unknown as GErrorJSON)
+      assert.equal(Object.hasOwn(upgradedMissingVersion, 'version'), false)
+      assert.equal(Object.hasOwn(upgradedMissingVersion, 'info'), false)
+
+      const missingInfo = { version: 1, code: Code.Internal, message: 'x', details: [] }
+      upgradedMissingInfo = upgradeJSON(missingInfo as unknown as GErrorJSON)
+      assert.equal(Object.hasOwn(upgradedMissingInfo, 'info'), false)
+    } finally {
+      delete proto['version']
+      delete proto['info']
+    }
+    assert.throws(() => GError.fromJSON(upgradedMissingVersion), TypeError)
+    assert.equal(GError.fromJSON(upgradedMissingInfo).info, undefined)
+
+    // 2. Detail with extra keys is not lifted away before fromJSON() validates it
+    const extraDetailSnap = {
+      version: 1,
+      code: Code.Internal,
+      message: 'extra-detail-key',
+      details: [{ ...validDetail, extra: true }],
+    }
+    const upgradedExtraDetail = upgradeJSON(extraDetailSnap as unknown as GErrorJSON)
+    assert.equal(upgradedExtraDetail.info, undefined)
+    assert.equal(upgradedExtraDetail.details.length, 1)
+    assert.throws(() => GError.fromJSON(upgradedExtraDetail), TypeError)
+
+    // 3. Sparse details array is not compacted by filter()
+    // biome-ignore lint/suspicious/noSparseArray: intentionally testing sparse array hardening
+    const sparseDetails = [, validDetail]
+    const sparseSnap = {
+      version: 1,
+      code: Code.Internal,
+      message: 'sparse-details',
+      details: sparseDetails,
+    }
+    const upgradedSparse = upgradeJSON(sparseSnap as unknown as GErrorJSON)
+    assert.equal(upgradedSparse.info, undefined)
+    assert.equal(upgradedSparse.details.length, 2)
+    assert.equal(Object.hasOwn(upgradedSparse.details, 0), false)
+    assert.throws(() => GError.fromJSON(upgradedSparse), TypeError)
+
+    // 4. Malformed cause wrapper with extra keys is preserved unchanged for fromJSON() to reject
+    const extraCauseSnap = {
+      version: 1,
+      code: Code.Internal,
+      message: 'extra-cause-key',
+      details: [],
+      cause: {
+        kind: 'error',
+        error: { version: 1, code: Code.InvalidArgument, message: 'inner', details: [] },
+        extra: true,
+      },
+    }
+    const upgradedExtraCause = upgradeJSON(extraCauseSnap as unknown as GErrorJSON)
+    assert.throws(() => GError.fromJSON(upgradedExtraCause), TypeError)
+  })
 })

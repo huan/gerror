@@ -177,6 +177,35 @@ describe('gerror-protobuf', () => {
     })
     assert.throws(() => fromStatus(dupStatus), TypeError)
 
+    // Reject duplicate gerror.v1.stack-tagged DebugInfo while preserving ordinary untagged DebugInfo
+    const taggedStack = anyPack(
+      DebugInfoSchema,
+      create(DebugInfoSchema, { detail: 'gerror.v1.stack', stackEntries: ['a:1'] }),
+    )
+    assert.throws(
+      () =>
+        fromStatus(
+          create(StatusSchema, {
+            code: Code.Internal,
+            message: 'dup stack',
+            details: [taggedStack, taggedStack],
+          }),
+        ),
+      TypeError,
+    )
+    const appDebug = anyPack(
+      DebugInfoSchema,
+      create(DebugInfoSchema, { detail: 'app-trace', stackEntries: ['b:2'] }),
+    )
+    const multiAppDebug = fromStatus(
+      create(StatusSchema, {
+        code: Code.Internal,
+        message: 'multi app debug',
+        details: [appDebug, appDebug],
+      }),
+    )
+    assert.equal(multiAppDebug.details.length, 2)
+
     assert.throws(
       () =>
         toStatus(

@@ -20,7 +20,7 @@ Native Error ──(GError.from)──▶ GError (runtime) ◀──(toJSON / fr
 
 1. **`GError` (Runtime):** Extends native ECMAScript `Error` (`instanceof Error`, `instanceof GError`), carries canonical `code: Code` (1–16) and immutable `details: readonly ErrorDetail[]`, and preserves native `cause`.
 2. **`GErrorJSON` (Plain JSON / Redux / CQRS):** Versioned (`version: 1`) plain-object snapshot safe for `JSON.stringify`, Redux actions/state, and event-sourcing replay.
-3. **`google.rpc.Status` (Protobuf Wire):** Standard Google RPC envelope carrying `code`, `message`, and `repeated google.protobuf.Any details` (with `gerror.v1.ErrorContext` for ECMAScript causes, aggregate members, and diagnostic names/codes, plus `google.rpc.DebugInfo` for opted-in stacks).
+3. **`google.rpc.Status` (Protobuf Wire):** *Placement rule: use a Google standard detail where one exists (`Status`, `ErrorInfo`/`RetryInfo`, `DebugInfo` for opted-in stacks); use `gerror.v1.ErrorContext` only for what `google.rpc` cannot express (`name`, `originalCode`, `cause`, `errors`).* Only `cause` receives an explicit `omitted` marker; when `overflow: 'degrade'` triggers, `errors`, `details`, and `diagnostics` are dropped without a marker (use `{ overflow: 'throw' }` for durable writes).
 
 ## 2. Package Boundaries
 
@@ -34,7 +34,7 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 
 ## 3. Canonical Codes & Identity
 
-`Code` defines the 16 canonical Google RPC failure codes (`1..16`) and excludes `OK` (`0`). Decoding `Status` with `code === 0` throws `TypeError`; unknown nonzero `int32` codes normalize to `Code.Unknown` with `originalCode` recorded in `diagnostics`. Application-specific identity belongs in `google.rpc.ErrorInfo` (`domain`, `reason`, `metadata`), not custom numeric codes.
+`Code` defines the 16 canonical Google RPC failure codes (`1..16`) and excludes `OK` (`0`). Decoding `Status` with `code === 0` throws `TypeError`; unknown nonzero `int32` codes normalize to `Code.Unknown` with `originalCode` recorded in `diagnostics` (note: fractional or out-of-`int32` numeric `originalCode` values are serialized in `original_error_code` and return as strings after an RPC round-trip). Application-specific identity belongs in `google.rpc.ErrorInfo` (`domain`, `reason`, `metadata`), not custom numeric codes.
 
 ## 4. Public Exception & Overflow Matrix ("What Throws, and When")
 

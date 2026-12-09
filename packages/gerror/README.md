@@ -22,6 +22,14 @@ npm install gerror@next
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
 
+## Drop-In Native ECMAScript `Error`
+
+`GError` is a direct subclass of standard ECMAScript `Error` (`class GError extends Error`). Any library, framework, logger, or test runner that expects a standard `Error` works with `GError` out of the box—you can adopt `GError` gradually without rewriting existing `catch` blocks:
+
+- **Full native compatibility:** `err instanceof Error`, `Error.isError(err)`, `util.types.isNativeError(err)`, `err.message`, `err.stack`, and `err.cause` (including explicit `cause: undefined` / `null`) all behave identically to built-in `Error` subclasses (`TypeError`, `RangeError`).
+- **Seamless subclassing:** Extend `GError` just like `Error` (`class AuthError extends GError { ... }`) to create domain error hierarchies that still serialize cleanly.
+- **Structured upgrades without breaking `Error` consumers:** Standard `Error` handlers continue to read `err.message`, `err.stack`, and `err.cause`, while GError-aware code and wire adapters (`JSON.stringify`, `gerror-protobuf`, `gerror-connect`) also read `err.code`, `err.details`, and `toJSON()`.
+
 ---
 
 ## Usage Scenarios & Examples

@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - **`gerror/limits` subpath export:** Semver-covered subpath exporting the 12 core resource budget defaults (`DEFAULT_MAX_*`) and hard caps (`HARD_CAP_*`), shared by `gerror-protobuf`.
+- **Connect receive fallback (`#26`):** Added `fromConnectError(error, { onInvalid: 'fallback' })` (keeping strict `'throw'` as the default) for bounded client-side recovery on malformed wire metadata.
+- **Connect relay fallback (`#28`, Decision 14):** `toConnectError(error, options)` forwards `onInvalid: 'fallback'` when relaying an existing `ConnectError` under default `overflow: 'degrade'` (preserving upstream code/message with empty details).
+
+### Changed
+- **Strict `toConnectError()` options validation (`#28`):** Passing `null` or non-object `options` to `toConnectError()` now throws `TypeError`, matching `fromConnectError()` and core serialization options.
 
 ## [2.1.0-alpha.0] - 2026-11-27
 

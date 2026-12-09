@@ -397,4 +397,103 @@ describe('gerror-connect', () => {
     assert.throws(() => toConnectError(huge, { overflow: 'throw' }), RangeError)
     assert.throws(() => toConnectError(huge, { overflow: null as never }), TypeError)
   })
+
+  it('supports fromConnectError(..., { onInvalid: fallback }) with strict defaults', () => {
+    const encoder = new TextEncoder()
+
+    // 1. Option and input validation in both modes
+    assert.throws(() => fromConnectError('not-connect' as never), TypeError)
+    assert.throws(() => fromConnectError('not-connect' as never, { onInvalid: 'fallback' }), TypeError)
+    assert.throws(() => fromConnectError(new ConnectError('ok', 2 as ConnectCode), null as never), TypeError)
+    assert.throws(
+      () => fromConnectError(new ConnectError('ok', 2 as ConnectCode), { onInvalid: null as never }),
+      TypeError,
+    )
+    assert.throws(
+      () => fromConnectError(new ConnectError('ok', 2 as ConnectCode), { onInvalid: 'ignore' as never }),
+      TypeError,
+    )
+
+    // 2. Valid input produces identical output in strict and fallback modes
+    const validErr = toConnectError(
+      new GError('valid connect failure', {
+        code: Code.NotFound,
+        details: [{ typeUrl: 'type.googleapis.com/acme.Valid', value: 'AQID' }],
+      }),
+    )
+    const strictValid = fromConnectError(validErr)
+    const fallbackValid = fromConnectError(validErr, { onInvalid: 'fallback' })
+    assert.deepEqual(
+      fallbackValid.toData({ diagnostics: 'include' }),
+      strictValid.toData({ diagnostics: 'include' }),
+    )
+
+    // 3. Distinguishing test: 1 valid detail + 1 malformed ErrorContext throws in strict, drops ALL details in fallback
+    const mixedInvalid = new ConnectError('partial failure', Code.Unavailable as unknown as ConnectCode)
+    mixedInvalid.details.push({
+      type: 'acme.Valid',
+      value: new Uint8Array([1, 2, 3]),
+    })
+    mixedInvalid.details.push({
+      type: 'gerror.v1.ErrorContext',
+      value: new Uint8Array([0xff, 0xff]),
+    })
+    assert.throws(() => fromConnectError(mixedInvalid), RangeError)
+    assert.throws(() => fromConnectError(mixedInvalid, { onInvalid: undefined }), RangeError)
+
+    const mixedFallback = fromConnectError(mixedInvalid, { onInvalid: 'fallback' })
+    assert.equal(mixedFallback.code, Code.Unavailable)
+    assert.equal(mixedFallback.message, 'partial failure')
+    assert.deepEqual(mixedFallback.details, [])
+    assert.equal(mixedFallback.cause, undefined)
+    assert.equal(mixedFallback.diagnostics, undefined)
+    assert.doesNotThrow(() => mixedFallback.toData())
+
+    // 4. Oversized multi-byte UTF-8 rawMessage and noncanonical code are bounded/normalized
+    const hugeRaw = new ConnectError('😀'.repeat(3000), 999 as ConnectCode)
+    assert.throws(() => fromConnectError(hugeRaw), RangeError)
+
+    const boundedFallback = fromConnectError(hugeRaw, { onInvalid: 'fallback' })
+    assert.equal(boundedFallback.code, Code.Unknown)
+    assert.equal(boundedFallback.message.endsWith('…'), true)
+    assert.ok(encoder.encode(boundedFallback.message).byteLength <= 8192)
+    assert.deepEqual(boundedFallback.details, [])
+    assert.equal(boundedFallback.cause, undefined)
+    assert.doesNotThrow(() => boundedFallback.toData())
+
+    // 5. Caller-owned getter exceptions (even TypeError/RangeError sentinels) propagate in fallback mode
+    for (const sentinel of [
+      new TypeError('top-level TypeError sentinel'),
+      new RangeError('top-level RangeError sentinel'),
+      new Error('unexpected getter failure'),
+    ]) {
+      const hostileConnect = new ConnectError('hostile', Code.Internal as unknown as ConnectCode)
+      Object.defineProperty(hostileConnect, 'details', {
+        get () {
+          throw sentinel
+        },
+      })
+      assert.throws(
+        () => fromConnectError(hostileConnect, { onInvalid: 'fallback' }),
+        err => err === sentinel,
+      )
+    }
+
+    for (const sentinel of [
+      new TypeError('detail-field TypeError sentinel'),
+      new RangeError('detail-field RangeError sentinel'),
+    ]) {
+      const hostileDetailConnect = new ConnectError('hostile detail', Code.Internal as unknown as ConnectCode)
+      hostileDetailConnect.details.push({
+        get type () {
+          throw sentinel
+        },
+        value: new Uint8Array([1]),
+      } as never)
+      assert.throws(
+        () => fromConnectError(hostileDetailConnect, { onInvalid: 'fallback' }),
+        err => err === sentinel,
+      )
+    }
+  })
 })

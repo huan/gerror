@@ -10,11 +10,12 @@
 import { create, type DescMessage, type Registry, toBinary } from '@bufbuild/protobuf'
 import { type Any, AnySchema, anyUnpack } from '@bufbuild/protobuf/wkt'
 import { type Code as ConnectCode, ConnectError } from '@connectrpc/connect'
-import { GError, type SerializationOptions } from 'gerror'
+import { Code, GError, type GErrorData, type SerializationOptions } from 'gerror'
+import { DEFAULT_MAX_MESSAGE_BYTES } from 'gerror/limits'
 import {
   createGErrorRegistry,
-  fromStatus,
   StatusSchema,
+  statusToData,
   toStatus,
 } from 'gerror-protobuf'
 
@@ -24,6 +25,20 @@ type OutgoingDetail = {
 }
 
 const defaultRegistry = createGErrorRegistry()
+const textEncoder = new TextEncoder()
+const textDecoder = new TextDecoder('utf-8', { fatal: false })
+
+function boundUtf8Message (message: string, maxBytes: number): string {
+  const bytes = textEncoder.encode(message)
+  if (bytes.byteLength <= maxBytes) {
+    return message
+  }
+  let end = Math.max(0, maxBytes - 3)
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) {
+    end -= 1
+  }
+  return `${textDecoder.decode(bytes.subarray(0, end))}…`
+}
 
 function typeNameFromUrl (typeUrl: string): string {
   const idx = typeUrl.lastIndexOf('/')
@@ -34,8 +49,16 @@ function typeUrlFromName (typeName: string): string {
   return typeName.includes('/') ? typeName : `type.googleapis.com/${typeName}`
 }
 
+function isCanonicalCode (code: unknown): code is Code {
+  return typeof code === 'number' && Number.isInteger(code) && code >= 1 && code <= 16
+}
+
 export interface ConnectErrorOptions extends SerializationOptions {
   readonly registry?: Registry
+}
+
+export interface FromConnectErrorOptions {
+  readonly onInvalid?: 'throw' | 'fallback'
 }
 
 /**
@@ -98,12 +121,34 @@ export function toConnectError (
  * Uses `error.rawMessage` (not the formatted `[code] ...` message), maps both
  * `OutgoingDetail` and `IncomingDetail` entries into `google.rpc.Status`
  * details, and keeps `error.metadata` (`Headers`) isolated from error details.
+ *
+ * Defaults to strict validation (`onInvalid: 'throw'`). When `onInvalid: 'fallback'`
+ * is specified, inbound `TypeError` / `RangeError` decode failures fall back to a
+ * bounded `GError` preserving any valid canonical `Code` (otherwise `Code.Unknown`),
+ * bounding `rawMessage` to `DEFAULT_MAX_MESSAGE_BYTES`, dropping all details, and
+ * omitting remote diagnostics/cause as well as the local validation error.
+ * Caller-owned property/getter errors and local `error.cause` attachment remain
+ * outside the inbound fallback scope.
  */
-export function fromConnectError (error: ConnectError): GError {
+export function fromConnectError (
+  error: ConnectError,
+  options?: FromConnectErrorOptions,
+): GError {
+  if (options !== undefined && (typeof options !== 'object' || options === null)) {
+    throw new TypeError('fromConnectError() options must be an object')
+  }
+  const onInvalid = options?.onInvalid === undefined ? 'throw' : options.onInvalid
+  if (onInvalid !== 'throw' && onInvalid !== 'fallback') {
+    throw new TypeError(`Invalid onInvalid option: ${String(onInvalid)}`)
+  }
   if (!(error instanceof ConnectError)) {
     throw new TypeError('fromConnectError() requires a ConnectError instance')
   }
 
+  // Snapshot caller-owned properties and convert outgoing/incoming entries
+  // before entering the inbound decode fallback boundary.
+  const rawCode = error.code
+  const rawMessage = error.rawMessage
   const details: Any[] = []
   for (const detail of error.details) {
     if ('desc' in detail) {
@@ -125,13 +170,27 @@ export function fromConnectError (error: ConnectError): GError {
   }
 
   const status = create(StatusSchema, {
-    code: error.code,
-    message: error.rawMessage,
+    code: rawCode,
+    message: rawMessage,
     details,
   })
 
-  const gerror = fromStatus(status)
-  const data = gerror.toData({ diagnostics: 'include' })
+  let data: GErrorData
+  let gerror: GError
+  try {
+    data = statusToData(status)
+    gerror = GError.fromData(data)
+  } catch (err) {
+    if (onInvalid === 'fallback' && (err instanceof TypeError || err instanceof RangeError)) {
+      const safeCode = isCanonicalCode(rawCode) ? rawCode : Code.Unknown
+      const boundedSource = typeof rawMessage === 'string' ? rawMessage : ''
+      return new GError(boundUtf8Message(boundedSource, DEFAULT_MAX_MESSAGE_BYTES), {
+        code: safeCode,
+      })
+    }
+    throw err
+  }
+
   if (data.cause === undefined && error.cause !== undefined) {
     if (data.errors === undefined && data.diagnostics === undefined) {
       return new GError(gerror.message, {

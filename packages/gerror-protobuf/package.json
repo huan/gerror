@@ -28,10 +28,8 @@
     "coverage:node": "tsc -p tsconfig.test.json && node --test --experimental-test-coverage --test-coverage-exclude=\"dist-test/**/*.test.js\" --test-coverage-exclude=\"dist-test/generated/**\" --test-coverage-exclude=\"../gerror/**\" --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=95 \"dist-test/**/*.test.js\"",
     "coverage:deno": "rm -rf coverage/deno && env -i PATH=\"$PATH\" HOME=\"$HOME\" CI=\"${CI:-}\" deno test --no-check --allow-read=.,../../node_modules --coverage=coverage/deno/raw src/ && deno coverage coverage/deno/raw --lcov --output=coverage/deno/lcov.info"
   },
-  "dependencies": {
-    "@bufbuild/protobuf": "^2.17.0"
-  },
   "peerDependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
     "gerror": "^2.1.0-alpha.0"
   },
   "sideEffects": false,

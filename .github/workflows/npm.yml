@@ -120,7 +120,7 @@ jobs:
               console.log(name, version)
             ' "$manifest")
             tag_name="${name}@${version}"
-            if ! gh release view "$tag_name" >/dev/null 2>&1; then
+            if npm view "$name@$version" version >/dev/null 2>&1 && ! gh release view "$tag_name" >/dev/null 2>&1; then
               prerelease_flag=""
               if [[ ${version%%+*} == *-* ]]; then
                 prerelease_flag="--prerelease"

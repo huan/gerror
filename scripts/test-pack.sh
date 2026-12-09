@@ -29,7 +29,13 @@ EOF
 
 cd "$TMP_DIR/consumer"
 npm install --no-audit --no-fund
-npm ls gerror --depth=0
+for pkg in gerror gerror-protobuf gerror-connect; do
+  count="$(find node_modules -name package.json -path "*/$pkg/package.json" | wc -l)"
+  if [[ "$count" -ne 1 ]]; then
+    echo "Expected exactly 1 installed copy of $pkg, found $count" >&2
+    exit 1
+  fi
+done
 
 node --input-type=module <<'EOF'
 import assert from 'node:assert/strict'

@@ -30,7 +30,7 @@
    - Absent `cause` or explicit `cause: undefined` omits `cause`; explicit `cause: null` maps to `{ kind: 'value', value: null }`.
    - Sparse arrays in `value` causes normalize holes to `null` (matching `JSON.stringify`).
    - `cause` hitting depth/node/size limits emits `{ kind: 'omitted', reason: 'depth-limit' | 'size-limit' }`. Unrepresentable budget exhaustion throws `RangeError` rather than silently dropping data.
-6. **Reserved-detail ownership & `DebugInfo`:** Match `type.googleapis.com/gerror.v1.ErrorContext` (`type.googleapis.com/` prefix). Allow at most one `ErrorContext` on `fromStatus` and reject duplicates with `TypeError`. Preserve third-party `google.rpc.DebugInfo` entries.
+6. **Reserved-detail ownership & `DebugInfo`:** Match `type.googleapis.com/gerror.v1.ErrorContext` and `gerror.v1.stack`-tagged `google.rpc.DebugInfo` as reserved details rejected on `toStatus()`; allow at most one `ErrorContext` and at most one `gerror.v1.stack`-tagged `DebugInfo` on `fromStatus()` (rejecting duplicates with `TypeError`). Preserve ordinary/third-party `google.rpc.DebugInfo` entries.
 7. **Empty `AggregateError`:** Omit `errors` when empty so `GErrorJSON` and proto3 `repeated google.rpc.Status errors = 5` remain 1:1.
 8. **Original unknown RPC code:** Stored in `diagnostics.originalCode`, omitted by default when `diagnostics: 'omit'` and preserved when `diagnostics: 'include'`.
 9. **Protobuf `Value` numbers:** Reject `NaN`, `Infinity`, and `-Infinity`; normalize `-0` to `0`.

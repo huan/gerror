@@ -68,11 +68,20 @@ const err = new GError('Rate limit exceeded', {
       metadata: { tier: 'free' },
     }),
   ],
+  cause: new Error('redis quota bucket key:user:42 exhausted'),
 })
 
+// Save (persistence): keeps cause by default, omits diagnostics by default
+const saved = GError.fromJSON(err.toJSON())
+console.log((saved.cause as Error).message) // 'redis quota bucket key:user:42 exhausted'
+console.log(saved.diagnostics) // undefined
+
+// Send (RPC wire): redacts cause and omits diagnostics by default, while keeping ErrorInfo
 const restored = fromStatus(toStatus(err))
 const info = errorInfo(restored)
 console.log(info?.reason, info?.metadata) // 'QUOTA_EXCEEDED' { tier: 'free' }
+console.log(restored.toJSON().cause) // { kind: 'omitted', reason: 'redacted' }
+console.log(restored.diagnostics) // undefined
 ```
 
 ### 3. ProtoJSON Serialization with `createGErrorRegistry()`

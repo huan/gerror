@@ -139,7 +139,16 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
       throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
     }
-    return detailToAny(detail)
+    const any = detailToAny(detail)
+    if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
+      const unpacked = anyUnpack(any, DebugInfoSchema)
+      if (unpacked?.detail === GERROR_STACK_DETAIL_TAG) {
+        throw new TypeError(
+          'GErrorJSON.details must not manually include gerror.v1.stack DebugInfo',
+        )
+      }
+    }
+    return any
   })
 
   if (data.diagnostics?.stack !== undefined) {
@@ -266,6 +275,11 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
       const unpacked = anyUnpack(any, DebugInfoSchema)
       if (unpacked !== undefined && unpacked.detail === GERROR_STACK_DETAIL_TAG) {
+        if (stackFromDebugInfo !== undefined) {
+          throw new TypeError(
+            'google.rpc.Status contains duplicate gerror.v1.stack DebugInfo details',
+          )
+        }
         const joined = unpacked.stackEntries.join('\n')
         if (utf8Bytes(joined) > MAX_STACK_BYTES) {
           throw new RangeError(`DebugInfo stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`)

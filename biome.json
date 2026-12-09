@@ -19,7 +19,21 @@
         "useLiteralKeys": "off"
       },
       "style": {
-        "noNonNullAssertion": "off"
+        "noNonNullAssertion": "off",
+        "noRestrictedGlobals": {
+          "level": "error",
+          "options": {
+            "deniedGlobals": {
+              "Buffer": "Use Uint8Array / TextEncoder / TextDecoder for WinterTC portability.",
+              "process": "Avoid Node-only process global in shipped library code.",
+              "require": "Use native ESM imports instead of CommonJS require().",
+              "__dirname": "Avoid CommonJS __dirname in shipped ESM code.",
+              "__filename": "Avoid CommonJS __filename in shipped ESM code.",
+              "global": "Use globalThis for WinterTC portability.",
+              "setImmediate": "Avoid Node-only setImmediate in shipped library code."
+            }
+          }
+        }
       },
       "correctness": {
         "noConstantCondition": "error",
@@ -48,5 +62,17 @@
   },
   "assist": {
     "enabled": false
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["**/*.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedGlobals": "off"
+          }
+        }
+      }
+    }
+  ]
 }

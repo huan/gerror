@@ -37,19 +37,19 @@ function copyDetails(details: readonly ErrorDetail[] | undefined): readonly Erro
   }
   const copied: ErrorDetail[] = []
   for (const item of details) {
-    if (
-      typeof item !== 'object' ||
-      item === null ||
-      typeof item.typeUrl !== 'string' ||
-      typeof item.value !== 'string'
-    ) {
+    if (typeof item !== 'object' || item === null) {
       throw new TypeError('Each GError detail must have string typeUrl and value')
     }
-    validateStandardBase64(item.value)
+    const typeUrl = item.typeUrl
+    const value = item.value
+    if (typeof typeUrl !== 'string' || typeof value !== 'string') {
+      throw new TypeError('Each GError detail must have string typeUrl and value')
+    }
+    validateStandardBase64(value)
     copied.push(
       Object.freeze({
-        typeUrl: item.typeUrl,
-        value: item.value,
+        typeUrl,
+        value,
       }),
     )
   }

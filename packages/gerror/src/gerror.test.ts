@@ -84,6 +84,22 @@ describe('GError', () => {
       TypeError,
     )
     assert.throws(() => new GError('bad', { details: [{ typeUrl: 'a', value: 'AQ' }] }), TypeError)
+
+    let reads = 0
+    const shiftingDetail = {
+      typeUrl: 'a',
+      get value() {
+        reads += 1
+        return reads === 1 ? 'AQID' : 'bad!'
+      },
+    }
+    const stableFromGetter = new GError('ok', { details: [shiftingDetail] })
+    assert.equal(stableFromGetter.details[0]?.value, 'AQID')
+    assert.equal(reads, 1)
+
+    const fnCause = new Error('fn-cause')
+    const fnOpts = Object.assign(() => {}, { cause: fnCause })
+    assert.equal(new GError('fn', fnOpts as never).cause, fnCause)
   })
 
   it('uses unforgeable private branding in GError.isGError()', () => {

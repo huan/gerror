@@ -381,4 +381,20 @@ describe('gerror-connect', () => {
       )
     }
   })
+
+  it('defaults to overflow: degrade in toConnectError() and supports overflow: throw', () => {
+    const huge = new GError('m'.repeat(9000), {
+      code: Code.ResourceExhausted,
+      cause: { retry: true },
+    })
+    const degraded = toConnectError(huge)
+    assert.equal(degraded.code, Code.ResourceExhausted as unknown as ConnectCode)
+    assert.equal(degraded.rawMessage.endsWith('…'), true)
+
+    const degradedUndef = toConnectError(huge, { overflow: undefined })
+    assert.equal(degradedUndef.code, Code.ResourceExhausted as unknown as ConnectCode)
+
+    assert.throws(() => toConnectError(huge, { overflow: 'throw' }), RangeError)
+    assert.throws(() => toConnectError(huge, { overflow: null as never }), TypeError)
+  })
 })

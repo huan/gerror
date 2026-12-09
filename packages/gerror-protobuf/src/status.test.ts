@@ -549,5 +549,46 @@ describe('gerror-protobuf', () => {
     const compactOpts = { maxBytes: 512 }
     const compactRestored = fromStatus(toStatus(compactErr, compactOpts), compactOpts)
     assert.deepEqual(compactRestored.cause, compactCause)
+
+    // toStatus() defaults to overflow: 'degrade' (including explicit { overflow: undefined })
+    const oversizedErr = new GError('z'.repeat(9000), {
+      code: Code.ResourceExhausted,
+      cause: { attempt: 1 },
+    })
+    const degradedStatus = toStatus(oversizedErr)
+    assert.equal(degradedStatus.code, Code.ResourceExhausted)
+    assert.equal(degradedStatus.message.endsWith('…'), true)
+    const degradedExplicitUndef = toStatus(oversizedErr, { overflow: undefined })
+    assert.equal(degradedExplicitUndef.code, Code.ResourceExhausted)
+    assert.throws(() => toStatus(oversizedErr, { overflow: 'throw' }), RangeError)
+    assert.throws(() => toStatus(oversizedErr, { overflow: null as never }), TypeError)
+
+    // Throwing detailPolicy propagates without retry in toStatus()
+    let policyCalls = 0
+    const withDetail = new GError('with detail', { details: [packed] })
+    assert.throws(
+      () =>
+        toStatus(withDetail, {
+          detailPolicy: () => {
+            policyCalls += 1
+            throw new RangeError('policy failed')
+          },
+        }),
+      /policy failed/,
+    )
+    assert.equal(policyCalls, 1)
+
+    // toStatus() degrades cleanly when toData() succeeds (<1 MiB JSON) but ErrorContext wire bytes exceed 1 MiB
+    const wireHeavyErr = new GError('wire-heavy', {
+      code: Code.Internal,
+      cause: Array.from({ length: 1018 }, () => 'a'.repeat(1025)),
+    })
+    const wireDegraded = toStatus(wireHeavyErr, { maxNodes: 1024, maxBytes: 1_048_576 })
+    assert.equal(wireDegraded.code, Code.Internal)
+    assert.equal(wireDegraded.message, 'wire-heavy')
+    assert.deepEqual(fromStatus(wireDegraded).toData().cause, {
+      kind: 'omitted',
+      reason: 'size-limit',
+    })
   })
 })

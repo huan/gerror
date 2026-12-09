@@ -36,10 +36,19 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 
 `Code` defines the 16 canonical Google RPC failure codes (`1..16`) and excludes `OK` (`0`). Decoding `Status` with `code === 0` throws `TypeError`; unknown nonzero `int32` codes normalize to `Code.Unknown` with `originalCode` recorded in `diagnostics`. Application-specific identity belongs in `google.rpc.ErrorInfo` (`domain`, `reason`, `metadata`), not custom numeric codes.
 
-## 4. Public Exception Contracts
+## 4. Public Exception & Overflow Matrix ("What Throws, and When")
 
-| Condition | Thrown Error |
-|---|---|
-| Invalid `Code` (`0`, out-of-range, non-integer), invalid schema, wrong `version !== 1`, unexpected own keys, invalid Base64, nonfinite numbers, duplicate `ErrorContext`, non-`ConnectError` passed to `fromConnectError()` | `TypeError` |
-| Depth, node count, aggregate count, detail count, decoded detail bytes, `typeUrl` bytes, `message`/`stack` bytes, or total `maxBytes` budget exceeded | `RangeError` |
-| Malformed JSON string passed to `GError.parse()` | `SyntaxError` |
+| API | Default `overflow` | On Budget / Limit Overflow | On Invalid Input / Schema / `detailPolicy` Throw |
+|---|---|---|---|
+| `new GError(msg, opts)` | — | N/A | `TypeError` (invalid `code` / `0` / `details`) |
+| `err.toData(opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
+| `GError.stringify(val, opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
+| `err.toJSON()` | `'degrade'` | Degrades to minimal envelope (throws `RangeError` only if `maxBytes` cannot fit even `""`) | `TypeError` / caller error propagates |
+| `toStatus(err, opts?)` | `'degrade'` | Degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
+| `toConnectError(err, opts?)` | `'degrade'` | Degrades via `toStatus()` (throws `RangeError` if `existingConnectError` inbound decode overflows) | `TypeError` / caller error propagates |
+| `dataToStatus(data, opts?)` | strict | Always throws `RangeError` | `TypeError` (version/code/duplicate `ErrorContext`) |
+| `GError.fromData` / `fromJSON` / `parse` | strict | Always throws `RangeError` | `TypeError` (schema/Base64/keys) or `SyntaxError` (`parse`) |
+| `statusToData` / `fromStatus` | strict | Always throws `RangeError` | `TypeError` (`code === 0`, duplicate `ErrorContext`) |
+| `fromConnectError(err)` | strict | Always throws `RangeError` | `TypeError` (non-`ConnectError` or invalid details) |
+
+> **Note on degraded minimal envelopes:** When `overflow: 'degrade'` triggers, the emitted `GErrorData` preserves `version: 1` and `code`, sets `details: []`, drops `diagnostics` and aggregate `errors` (without a fabricated `errors` marker), fits `message` to `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (appending `'…'` only if truncated), and preserves any existing `omittedCause` (or emits `{ kind: 'omitted', reason: 'size-limit' }` only if a cause was present).

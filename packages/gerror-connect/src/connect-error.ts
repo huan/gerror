@@ -54,7 +54,10 @@ export function toConnectError (
   options?: ConnectErrorOptions,
 ): ConnectError {
   const gerror = error instanceof ConnectError ? fromConnectError(error) : GError.from(error)
-  const status = toStatus(gerror, options)
+  const status = toStatus(gerror, {
+    ...options,
+    overflow: options?.overflow === undefined ? 'degrade' : options.overflow,
+  })
   const orderedDetails: Array<OutgoingDetail | { type: string; value: Uint8Array }> = []
 
   for (const any of status.details) {

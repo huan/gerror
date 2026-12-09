@@ -173,15 +173,19 @@ export function errorInfo (error: GError | GErrorData): ErrorInfo | undefined {
 export function jsonToProtoValue (
   raw: JsonValue,
   depth = 0,
-  budget: { remainingNodes: number } = { remainingNodes: 128 },
+  budget: { remainingNodes: number; budgetError?: RangeError } = { remainingNodes: 128 },
   maxDepth = 8,
 ): Value {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
-    throw new RangeError('Value cause exceeds maximum node budget')
+    const err = new RangeError('Value cause exceeds maximum node budget')
+    budget.budgetError = err
+    throw err
   }
   if (depth > maxDepth) {
-    throw new RangeError(`Value cause exceeds maximum depth (${maxDepth})`)
+    const err = new RangeError(`Value cause exceeds maximum depth (${maxDepth})`)
+    budget.budgetError = err
+    throw err
   }
   if (raw === null) {
     return create(ValueSchema, { kind: { case: 'nullValue', value: NullValue.NULL_VALUE } })

@@ -27,10 +27,57 @@ const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
 /**
+ * Fits `rawMessage` into `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (measured on
+ * the emitted `JSON.stringify(buildEnvelope(msg))`), preserving short messages
+ * verbatim and truncating on a UTF-8 boundary with `"…"` when over budget.
+ *
+ * @throws {RangeError} When even an empty message envelope exceeds `maxBytes`.
+ */
+export function fitDegradedMessage (
+  rawMessage: string,
+  buildEnvelope: (message: string) => unknown,
+  maxBytes: number,
+): string {
+  if (
+    utf8ByteLength(rawMessage) <= DEFAULT_MAX_MESSAGE_BYTES &&
+    utf8ByteLength(JSON.stringify(buildEnvelope(rawMessage))) <= maxBytes
+  ) {
+    return rawMessage
+  }
+
+  let lo = 0
+  let hi = Math.min(utf8ByteLength(rawMessage), Math.max(0, DEFAULT_MAX_MESSAGE_BYTES - 3))
+  let best: string | undefined
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const candidate = `${truncateUtf8(rawMessage, mid)}…`
+    if (
+      utf8ByteLength(candidate) <= DEFAULT_MAX_MESSAGE_BYTES &&
+      utf8ByteLength(JSON.stringify(buildEnvelope(candidate))) <= maxBytes
+    ) {
+      best = candidate
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+
+  if (best !== undefined) {
+    return best
+  }
+  if (utf8ByteLength(JSON.stringify(buildEnvelope(''))) <= maxBytes) {
+    return ''
+  }
+  throw new RangeError(`Minimal degraded GErrorData exceeds maxBytes (${maxBytes})`)
+}
+
+/**
  * Resolved, validated serialization policy with clamped budgets.
  */
 export interface ResolvedSerializationPolicy {
   readonly diagnostics: 'omit' | 'include'
+  readonly overflow: 'throw' | 'degrade'
   readonly maxDepth: number
   readonly maxNodes: number
   readonly maxBytes: number
@@ -165,6 +212,7 @@ export function resolveSerializationPolicy (
   if (options === undefined) {
     return {
       diagnostics: 'omit',
+      overflow: 'throw',
       maxDepth: DEFAULT_MAX_DEPTH,
       maxNodes: DEFAULT_MAX_NODES,
       maxBytes: DEFAULT_MAX_BYTES,
@@ -179,12 +227,18 @@ export function resolveSerializationPolicy (
     throw new TypeError("SerializationOptions.diagnostics must be 'omit' or 'include'")
   }
 
+  const overflow = options.overflow === undefined ? 'throw' : options.overflow
+  if (overflow !== 'throw' && overflow !== 'degrade') {
+    throw new TypeError("SerializationOptions.overflow must be 'throw' or 'degrade'")
+  }
+
   if (options.detailPolicy !== undefined && typeof options.detailPolicy !== 'function') {
     throw new TypeError('SerializationOptions.detailPolicy must be a function')
   }
 
   return {
     diagnostics,
+    overflow,
     maxDepth: resolveLimit(options.maxDepth, DEFAULT_MAX_DEPTH, HARD_CAP_MAX_DEPTH, 'maxDepth'),
     maxNodes: resolveLimit(options.maxNodes, DEFAULT_MAX_NODES, HARD_CAP_MAX_NODES, 'maxNodes'),
     maxBytes: resolveLimit(options.maxBytes, DEFAULT_MAX_BYTES, HARD_CAP_MAX_BYTES, 'maxBytes'),

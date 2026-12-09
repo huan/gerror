@@ -1,187 +1,162 @@
 #!/usr/bin/env python3
-"""Zero-dependency Python 3 <-> TypeScript GError conformance fixture."""
+"""Python 3 <-> TypeScript GError conformance fixture using googleapis-common-protos,
+grpcio-tools (protoc), and jsonschema (Draft 2020-12).
+"""
 
 from __future__ import annotations
 
-import base64
 import json
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+
+import jsonschema
+from google.protobuf import any_pb2, duration_pb2
+from google.rpc import error_details_pb2, status_pb2
+from grpc_tools import protoc
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PROTO_DIR = REPO_ROOT / "packages" / "gerror-protobuf" / "proto"
+SCHEMA_PATH = REPO_ROOT / "packages" / "gerror" / "schema" / "gerror-json.v1.json"
 
 
-OMITTED_REASONS = {"cycle", "depth-limit", "size-limit", "unsupported-value", "redacted"}
+def load_error_context_pb2(gen_dir: Path):
+    rc = protoc.main(
+        [
+            "grpc_tools.protoc",
+            f"-I{PROTO_DIR}",
+            f"--python_out={gen_dir}",
+            str(PROTO_DIR / "gerror" / "v1" / "error_context.proto"),
+        ]
+    )
+    if rc != 0:
+        raise RuntimeError(f"grpc_tools.protoc failed with exit code {rc}")
+    sys.path.insert(0, str(gen_dir))
+    from gerror.v1 import error_context_pb2  # type: ignore[import-not-found]
+
+    return error_context_pb2
 
 
-def validate_gerror_json(obj: Any) -> None:
-    if not isinstance(obj, dict):
-        raise ValueError("GErrorJSON must be a JSON object")
-    if obj.get("version") != 1:
-        raise ValueError(f"Unsupported version: {obj.get('version')!r}")
-    code = obj.get("code")
-    if not isinstance(code, int) or isinstance(code, bool) or not (1 <= code <= 16):
-        raise ValueError(f"Invalid canonical code: {code!r}")
-    if not isinstance(obj.get("message"), str):
-        raise ValueError("message must be a string")
-    details = obj.get("details")
-    if not isinstance(details, list):
-        raise ValueError("details must be an array")
-    for detail in details:
-        if not isinstance(detail, dict) or set(detail.keys()) != {"typeUrl", "value"}:
-            raise ValueError(f"Invalid ErrorDetail: {detail!r}")
-        if not isinstance(detail["typeUrl"], str) or not isinstance(detail["value"], str):
-            raise ValueError("ErrorDetail typeUrl and value must be strings")
-        base64.b64decode(detail["value"], validate=True)
-
-    info = obj.get("info")
-    if info is not None:
-        if not isinstance(info, dict) or not set(info.keys()).issubset({"domain", "reason", "metadata"}):
-            raise ValueError(f"Invalid ErrorInfo: {info!r}")
-        if not isinstance(info.get("domain"), str) or not info["domain"]:
-            raise ValueError("ErrorInfo.domain must be a non-empty string")
-        if not isinstance(info.get("reason"), str) or not info["reason"]:
-            raise ValueError("ErrorInfo.reason must be a non-empty string")
-        meta = info.get("metadata")
-        if meta is not None:
-            if not isinstance(meta, dict) or any(
-                not isinstance(k, str) or not isinstance(v, str) for k, v in meta.items()
-            ):
-                raise ValueError("ErrorInfo.metadata must be a string map")
-
-    cause = obj.get("cause")
-    if cause is not None:
-        if not isinstance(cause, dict):
-            raise ValueError("cause must be an object")
-        kind = cause.get("kind")
-        if kind == "error":
-            validate_gerror_json(cause.get("error"))
-        elif kind == "value":
-            if set(cause.keys()) != {"kind", "value"}:
-                raise ValueError("Invalid value cause keys")
-        elif kind == "omitted":
-            if cause.get("reason") not in OMITTED_REASONS:
-                raise ValueError(f"Invalid omitted reason: {cause.get('reason')!r}")
-        else:
-            raise ValueError(f"Invalid cause kind: {kind!r}")
-
-    errors = obj.get("errors")
-    if errors is not None:
-        if not isinstance(errors, list):
-            raise ValueError("errors must be an array")
-        for member in errors:
-            validate_gerror_json(member)
+def load_schema_validator() -> jsonschema.Draft202012Validator:
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    return jsonschema.Draft202012Validator(schema)
 
 
-def read_varint(buf: bytes, pos: int) -> tuple[int, int]:
-    result = 0
-    shift = 0
-    while True:
-        b = buf[pos]
-        pos += 1
-        result |= (b & 0x7F) << shift
-        if not (b & 0x80):
-            return result, pos
-        shift += 7
+def emit_status(path: Path, error_context_pb2) -> None:
+    err_info = error_details_pb2.ErrorInfo(
+        domain="wechaty.dev",
+        reason="PUPPET_NOT_READY",
+        metadata={"puppetId": "py-1", "region": "eu-west"},
+    )
+    retry_info = error_details_pb2.RetryInfo(
+        retry_delay=duration_pb2.Duration(seconds=5),
+    )
+
+    err_info_any = any_pb2.Any()
+    err_info_any.Pack(err_info)
+    retry_any = any_pb2.Any()
+    retry_any.Pack(retry_info)
+    opaque_any = any_pb2.Any(
+        type_url="type.googleapis.com/acme.v1.PyOpaque",
+        value=b"\xca\xfe\xba\xbe",
+    )
+
+    cause_status = status_pb2.Status(code=14, message="gateway offline")
+    ctx = error_context_pb2.ErrorContext(
+        name="PuppetError",
+        original_error_code="E_PY_NOT_READY",
+        error_cause=cause_status,
+    )
+    ctx_any = any_pb2.Any()
+    ctx_any.Pack(ctx)
+
+    status = status_pb2.Status(
+        code=9,
+        message="python puppet not ready",
+        details=[err_info_any, retry_any, opaque_any, ctx_any],
+    )
+    path.write_bytes(status.SerializeToString())
 
 
-def parse_proto_fields(buf: bytes) -> list[tuple[int, int, bytes | int]]:
-    fields: list[tuple[int, int, bytes | int]] = []
-    pos = 0
-    while pos < len(buf):
-        tag, pos = read_varint(buf, pos)
-        field_no = tag >> 3
-        wire_type = tag & 0x7
-        if wire_type == 0:
-            val, pos = read_varint(buf, pos)
-            fields.append((field_no, wire_type, val))
-        elif wire_type == 2:
-            length, pos = read_varint(buf, pos)
-            fields.append((field_no, wire_type, buf[pos : pos + length]))
-            pos += length
-        else:
-            raise ValueError(f"Unsupported protobuf wire type {wire_type}")
-    return fields
+def verify_status(path: Path, error_context_pb2) -> None:
+    status = status_pb2.Status()
+    status.ParseFromString(path.read_bytes())
+    if status.code != 9 or status.message != "ts status wire":
+        raise ValueError(f"Unexpected Status header: code={status.code}, message={status.message!r}")
+
+    found_info = None
+    found_retry = None
+    found_ctx = None
+    for detail in status.details:
+        if detail.Is(error_details_pb2.ErrorInfo.DESCRIPTOR):
+            found_info = error_details_pb2.ErrorInfo()
+            detail.Unpack(found_info)
+        elif detail.Is(error_details_pb2.RetryInfo.DESCRIPTOR):
+            found_retry = error_details_pb2.RetryInfo()
+            detail.Unpack(found_retry)
+        elif detail.Is(error_context_pb2.ErrorContext.DESCRIPTOR):
+            found_ctx = error_context_pb2.ErrorContext()
+            detail.Unpack(found_ctx)
+
+    if found_info is None or found_info.reason != "PUPPET_NOT_READY":
+        raise ValueError(f"Unexpected ErrorInfo: {found_info!r}")
+    if dict(found_info.metadata) != {"puppetId": "ts-1", "region": "us-east"}:
+        raise ValueError(f"Unexpected ErrorInfo.metadata: {dict(found_info.metadata)!r}")
+    if found_retry is None or found_retry.retry_delay.seconds != 7:
+        raise ValueError(f"Unexpected RetryInfo: {found_retry!r}")
+    if found_ctx is None or found_ctx.WhichOneof("cause") != "error_cause":
+        raise ValueError(f"Missing ErrorContext.error_cause: {found_ctx!r}")
+    if found_ctx.error_cause.code != 14 or found_ctx.error_cause.message != "upstream closed":
+        raise ValueError(f"Unexpected ErrorContext.error_cause: {found_ctx.error_cause!r}")
 
 
-def emit(path: Path) -> None:
+def emit_json(path: Path) -> None:
     payload = {
         "version": 1,
         "code": 9,
-        "message": "python puppet not ready",
+        "message": "python json puppet",
         "info": {
             "domain": "wechaty.dev",
             "reason": "PUPPET_NOT_READY",
             "metadata": {"puppetId": "py-1", "region": "eu-west"},
         },
-        "details": [
-            {
-                "typeUrl": "type.googleapis.com/acme.v1.PyOpaque",
-                "value": base64.b64encode(b"\xca\xfe\xba\xbe").decode("ascii"),
-            }
-        ],
-        "diagnostics": {
-            "name": "PuppetError",
-            "stack": "PuppetError: python puppet not ready\n  at puppet.py:42",
-            "originalCode": "E_PY_NOT_READY",
-        },
-        "cause": {
-            "kind": "value",
-            "value": {"attempt": 2, "retriable": True},
-        },
-        "errors": [
-            {
-                "version": 1,
-                "code": 14,
-                "message": "gateway offline",
-                "details": [],
-                "cause": {"kind": "omitted", "reason": "redacted"},
-            }
-        ],
+        "details": [],
+        "cause": {"kind": "value", "value": {"attempt": 2, "retriable": True}},
     }
-    validate_gerror_json(payload)
+    load_schema_validator().validate(payload)
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 def verify_json(path: Path) -> None:
     obj = json.loads(path.read_text(encoding="utf-8"))
-    validate_gerror_json(obj)
-    if obj["code"] != 9 or obj["info"]["reason"] != "TS_REASON":
+    load_schema_validator().validate(obj)
+    if obj["code"] != 9 or obj["info"]["reason"] != "PUPPET_NOT_READY":
         raise ValueError(f"Unexpected TS GErrorJSON payload: {obj!r}")
-
-
-def verify_status_wire(path: Path) -> None:
-    raw = path.read_bytes()
-    fields = parse_proto_fields(raw)
-    codes = [val for no, wt, val in fields if no == 1 and wt == 0]
-    messages = [val.decode("utf-8") for no, wt, val in fields if no == 2 and wt == 2 and isinstance(val, bytes)]
-    any_type_urls: list[str] = []
-    for no, wt, val in fields:
-        if no == 3 and wt == 2 and isinstance(val, bytes):
-            for ano, awt, aval in parse_proto_fields(val):
-                if ano == 1 and awt == 2 and isinstance(aval, bytes):
-                    any_type_urls.append(aval.decode("utf-8"))
-    if codes != [9] or messages != ["ts status wire"]:
-        raise ValueError(f"Unexpected Status header: codes={codes}, messages={messages}")
-    if "type.googleapis.com/google.rpc.ErrorInfo" not in any_type_urls:
-        raise ValueError(f"Missing ErrorInfo in Status.details: {any_type_urls}")
-    if "type.googleapis.com/gerror.v1.ErrorContext" not in any_type_urls:
-        raise ValueError(f"Missing ErrorContext in Status.details: {any_type_urls}")
 
 
 def main() -> int:
     if len(sys.argv) != 3:
-        print("usage: conformance.py <emit|verify-json|verify-status-wire> <file>", file=sys.stderr)
+        print(
+            "usage: conformance.py <emit-status|verify-status|emit-json|verify-json> <file>",
+            file=sys.stderr,
+        )
         return 2
     cmd, target = sys.argv[1], Path(sys.argv[2])
-    if cmd == "emit":
-        emit(target)
-    elif cmd == "verify-json":
+    if cmd == "emit-json":
+        emit_json(target)
+        return 0
+    if cmd == "verify-json":
         verify_json(target)
-    elif cmd == "verify-status-wire":
-        verify_status_wire(target)
-    else:
-        print(f"unknown command: {cmd}", file=sys.stderr)
-        return 2
+        return 0
+    with tempfile.TemporaryDirectory(prefix="gerror-py-pb2-") as tmp_dir:
+        error_context_pb2 = load_error_context_pb2(Path(tmp_dir))
+        if cmd == "emit-status":
+            emit_status(target, error_context_pb2)
+        elif cmd == "verify-status":
+            verify_status(target, error_context_pb2)
+        else:
+            print(f"unknown command: {cmd}", file=sys.stderr)
+            return 2
     return 0
 
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://gerror.dev/schema/gerror-json.v1.json",
+  "$id": "https://raw.githubusercontent.com/huan/gerror/main/packages/gerror/schema/gerror-json.v1.json",
   "title": "GErrorJSON v1",
   "description": "Canonical JSON interchange envelope for GError v2. Structural schema only: resource budgets (maxDepth, maxNodes, maxBytes, UTF-8 byte caps), strict RFC 4648 Base64 padding, finite-number checks, prototype-pollution guards, and the mutual exclusion between info and google.rpc.ErrorInfo details are enforced by implementations.",
   "type": "object",
@@ -56,6 +56,11 @@
         },
         "metadata": {
           "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": ["__proto__", "constructor", "prototype"]
+            }
+          },
           "additionalProperties": {
             "type": "string"
           }
@@ -151,6 +156,11 @@
         },
         {
           "type": "object",
+          "propertyNames": {
+            "not": {
+              "enum": ["__proto__", "constructor", "prototype"]
+            }
+          },
           "additionalProperties": { "$ref": "#/$defs/JsonValue" }
         }
       ]

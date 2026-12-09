@@ -11,7 +11,6 @@ import { Code, GError, type GErrorJSON } from 'gerror'
 
 import {
   createGErrorRegistry,
-  jsonToStatus,
   DebugInfoSchema,
   ErrorContextSchema,
   errorInfo,
@@ -20,7 +19,6 @@ import {
   packDetail,
   RetryInfoSchema,
   StatusSchema,
-  statusToJSON,
   toStatus,
   unpackDetail,
 } from './mod.ts'
@@ -42,11 +40,10 @@ describe('gerror-protobuf', () => {
 
   it('rejects OK (0) and normalizes unknown nonzero RPC codes to Unknown with originalCode', () => {
     const okStatus = create(StatusSchema, { code: 0, message: 'ok' })
-    assert.throws(() => statusToJSON(okStatus), TypeError)
     assert.throws(() => fromStatus(okStatus), TypeError)
 
     const unknownStatus = create(StatusSchema, { code: 99, message: 'custom rpc' })
-    const data = statusToJSON(unknownStatus)
+    const data = fromStatus(unknownStatus).toJSON({ diagnostics: 'include' })
     assert.equal(data.code, Code.Unknown)
     assert.equal(data.diagnostics?.originalCode, 99)
   })
@@ -129,9 +126,13 @@ describe('gerror-protobuf', () => {
       ],
     }
 
-    const status = jsonToStatus(data)
+    const gerr = GError.fromJSON(data)
+    const status = toStatus(gerr, { cause: 'include', diagnostics: 'include', overflow: 'throw' })
     const bytes = toBinary(StatusSchema, status)
-    const decoded = statusToJSON(fromBinary(StatusSchema, bytes))
+    const decoded = fromStatus(fromBinary(StatusSchema, bytes)).toJSON({
+      diagnostics: 'include',
+      overflow: 'throw',
+    })
 
     assert.deepEqual(decoded, {
       ...data,
@@ -174,17 +175,20 @@ describe('gerror-protobuf', () => {
       message: 'dup',
       details: [ctx, ctx],
     })
-    assert.throws(() => statusToJSON(dupStatus), TypeError)
+    assert.throws(() => fromStatus(dupStatus), TypeError)
 
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'bad',
-          details: [],
-          cause: { kind: 'value', value: Number.NaN },
-        }),
+        toStatus(
+          GError.fromJSON({
+            version: 1,
+            code: Code.Unknown,
+            message: 'bad',
+            details: [],
+            cause: { kind: 'value', value: Number.NaN },
+          }),
+          { cause: 'include', overflow: 'throw' },
+        ),
       TypeError,
     )
 
@@ -204,7 +208,7 @@ describe('gerror-protobuf', () => {
         ],
       })
     }
-    assert.throws(() => statusToJSON(nested), RangeError)
+    assert.throws(() => fromStatus(nested), RangeError)
   })
 
   it('covers Base64 padding, numeric originalCode, Struct guards, and node/depth limits', () => {
@@ -233,75 +237,60 @@ describe('gerror-protobuf', () => {
       details: [],
       diagnostics: { originalCode: 42 },
     }
-    assert.deepEqual(statusToJSON(jsonToStatus(numOrig)), numOrig)
+    const numOrigStatus = toStatus(GError.fromJSON(numOrig), {
+      diagnostics: 'include',
+      overflow: 'throw',
+    })
+    assert.deepEqual(
+      fromStatus(numOrigStatus).toJSON({ diagnostics: 'include', overflow: 'throw' }),
+      numOrig,
+    )
 
-    // Reject manual ErrorContext in details, invalid version/code, and invalid Base64
+    // Reject manual ErrorContext in details
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'manual-ctx',
-          details: [{ typeUrl: 'type.googleapis.com/gerror.v1.ErrorContext', value: '' }],
-        }),
-      TypeError,
-    )
-    assert.throws(
-      () =>
-        jsonToStatus({
-          version: 2 as never,
-          code: Code.Unknown,
-          message: 'v2',
-          details: [],
-        }),
-      TypeError,
-    )
-    assert.throws(
-      () =>
-        jsonToStatus({
-          version: 1,
-          code: 0 as never,
-          message: 'ok',
-          details: [],
-        }),
-      TypeError,
-    )
-    assert.throws(
-      () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'bad-b64',
-          details: [{ typeUrl: 'type.googleapis.com/x', value: 'bad!' }],
-        }),
+        toStatus(
+          new GError('manual-ctx', {
+            details: [{ typeUrl: 'type.googleapis.com/gerror.v1.ErrorContext', value: '' }],
+          }),
+          { overflow: 'throw' },
+        ),
       TypeError,
     )
 
     // Exceed node budget (128) on Status decoding
     const wideList = Array.from({ length: 130 }, (_, i) => i)
-    const wideStatus = jsonToStatus(
-      {
-        version: 1,
-        code: Code.Unknown,
-        message: 'wide',
-        details: [],
-        cause: { kind: 'value', value: wideList },
-      },
-      { maxNodes: 256 },
-    )
-    assert.throws(() => statusToJSON(wideStatus), RangeError)
+    const wideStatus = toStatus(new GError('wide', { cause: wideList }), {
+      maxNodes: 256,
+      cause: 'include',
+      overflow: 'throw',
+    })
+    assert.throws(() => fromStatus(wideStatus), RangeError)
 
-    // Enforce message, detail count, detail bytes, and typeUrl limits on statusToJSON
+    // Enforce message, detail count, detail bytes, and typeUrl limits on fromStatus
     assert.throws(
-      () => statusToJSON(create(StatusSchema, { code: Code.Unknown, message: 'm'.repeat(8193) })),
+      () => fromStatus(create(StatusSchema, { code: Code.Unknown, message: 'm'.repeat(8193) })),
       RangeError,
     )
     assert.throws(
       () =>
-        statusToJSON(
+        fromStatus(
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'too many details',
+            details: Array.from({ length: 35 }, () =>
+              create(AnySchema, { typeUrl: 'type.googleapis.com/a', value: new Uint8Array(0) }),
+            ),
+          }),
+        ),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        fromStatus(
+          create(StatusSchema, {
+            code: Code.Unknown,
+            message: '33 user details',
             details: Array.from({ length: 33 }, () =>
               create(AnySchema, { typeUrl: 'type.googleapis.com/a', value: new Uint8Array(0) }),
             ),
@@ -311,7 +300,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        statusToJSON(
+        fromStatus(
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'big any',
@@ -327,7 +316,7 @@ describe('gerror-protobuf', () => {
     )
     assert.throws(
       () =>
-        statusToJSON(
+        fromStatus(
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'long typeUrl',
@@ -337,54 +326,45 @@ describe('gerror-protobuf', () => {
       RangeError,
     )
 
-    // Enforce message, detail count, and aggregate error count limits on jsonToStatus
+    // Enforce message, detail count, and aggregate error count limits on toStatus
+    assert.throws(() => toStatus(new GError('m'.repeat(8193)), { overflow: 'throw' }), RangeError)
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'm'.repeat(8193),
-          details: [],
-        }),
+        toStatus(
+          new GError('many details', {
+            details: Array.from({ length: 33 }, () => ({ typeUrl: 'a', value: '' })),
+          }),
+          { overflow: 'throw' },
+        ),
       RangeError,
     )
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'many details',
-          details: Array.from({ length: 33 }, () => ({ typeUrl: 'a', value: '' })),
-        }),
-      RangeError,
-    )
-    assert.throws(
-      () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'many errors',
-          details: [],
-          errors: Array.from({ length: 33 }, () => ({
-            version: 1,
-            code: Code.Unknown,
-            message: 'e',
-            details: [],
-          })),
-        }),
+        toStatus(
+          GError.from(
+            new AggregateError(
+              Array.from({ length: 33 }, () => new Error('e')),
+              'many errors',
+            ),
+          ),
+          { overflow: 'throw' },
+        ),
       RangeError,
     )
 
     // Out-of-int32-range and fractional originalCode do not crash toStatus()
-    const bigOrig = statusToJSON(
-      jsonToStatus({
-        version: 1,
-        code: Code.Unknown,
-        message: 'big-orig',
-        details: [],
-        diagnostics: { originalCode: 1e12 },
-      }),
-    )
+    const bigOrig = fromStatus(
+      toStatus(
+        GError.fromJSON({
+          version: 1,
+          code: Code.Unknown,
+          message: 'big-orig',
+          details: [],
+          diagnostics: { originalCode: 1e12 },
+        }),
+        { diagnostics: 'include', overflow: 'throw' },
+      ),
+    ).toJSON({ diagnostics: 'include', overflow: 'throw' })
     assert.equal(bigOrig.diagnostics?.originalCode, '1000000000000')
 
     // 32 user details + ErrorContext + DebugInfo round-trip cleanly
@@ -392,15 +372,18 @@ describe('gerror-protobuf', () => {
       typeUrl: `type.googleapis.com/acme.v1.D${i}`,
       value: 'AQ==',
     }))
-    const fullDetailsStatus = jsonToStatus({
-      version: 1,
-      code: Code.InvalidArgument,
-      message: '32 details',
-      details: thirtyTwoDetails,
-      diagnostics: { name: 'GError', stack: 'line1' },
-      cause: { kind: 'value', value: { ok: true } },
-    })
-    assert.equal(statusToJSON(fullDetailsStatus).details.length, 32)
+    const fullDetailsStatus = toStatus(
+      GError.fromJSON({
+        version: 1,
+        code: Code.InvalidArgument,
+        message: '32 details',
+        details: thirtyTwoDetails,
+        diagnostics: { name: 'GError', stack: 'line1' },
+        cause: { kind: 'value', value: { ok: true } },
+      }),
+      { cause: 'include', diagnostics: 'include', overflow: 'throw' },
+    )
+    assert.equal(fromStatus(fullDetailsStatus).details.length, 32)
   })
 
   it('packs and unpacks typed details via packDetail() / unpackDetail() and enforces encode budgets', () => {
@@ -420,6 +403,15 @@ describe('gerror-protobuf', () => {
       )?.reason,
       'PUPPET_NOT_READY',
     )
+    assert.equal(
+      unpackDetail({ typeUrl: ErrorInfoSchema.typeName, value: packed.value }, ErrorInfoSchema)
+        ?.reason,
+      'PUPPET_NOT_READY',
+    )
+    assert.throws(
+      () => unpackDetail({ typeUrl: ErrorInfoSchema.typeName, value: 'bad!' }, ErrorInfoSchema),
+      TypeError,
+    )
     assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)
 
     const withInfo = new GError('not ready', {
@@ -430,7 +422,7 @@ describe('gerror-protobuf', () => {
     assert.equal(errorInfo(withInfo.toJSON())?.domain, 'wechaty.dev')
     assert.equal(errorInfo(new GError('no info')), undefined)
 
-    // Oversized DebugInfo stack rejected by statusToJSON()
+    // Oversized DebugInfo stack rejected by fromStatus()
     const hugeDebugStatus = create(StatusSchema, {
       code: Code.Internal,
       message: 'huge stack',
@@ -444,81 +436,65 @@ describe('gerror-protobuf', () => {
         ),
       ],
     })
-    assert.throws(() => statusToJSON(hugeDebugStatus), RangeError)
+    assert.throws(() => fromStatus(hugeDebugStatus), RangeError)
 
-    // Oversized typeUrl / detail bytes / node budget rejected by jsonToStatus()
+    // Oversized typeUrl / detail bytes / node budget rejected by toStatus()
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'bad url',
-          details: [{ typeUrl: 'a'.repeat(513), value: '' }],
+        toStatus(new GError('bad url', { details: [{ typeUrl: 'a'.repeat(513), value: '' }] }), {
+          overflow: 'throw',
         }),
       RangeError,
     )
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Unknown,
-          message: 'huge detail',
-          details: [{ typeUrl: 'type.googleapis.com/acme.v1.Big', value: 'AAAA'.repeat(5500) }],
-        }),
+        toStatus(
+          new GError('huge detail', {
+            details: [{ typeUrl: 'type.googleapis.com/acme.v1.Big', value: 'AAAA'.repeat(5500) }],
+          }),
+          { overflow: 'throw' },
+        ),
       RangeError,
     )
-    let deepCause: GErrorJSON = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
-    for (let i = 0; i < 4; i += 1) {
-      deepCause = {
-        version: 1,
-        code: Code.Unknown,
-        message: `n-${i}`,
-        details: [],
-        errors: Array.from({ length: 32 }, () => ({
-          version: 1,
-          code: Code.Unknown,
-          message: 'm',
-          details: [],
-        })),
-        cause: { kind: 'error', error: deepCause },
-      }
-    }
-    assert.throws(() => jsonToStatus(deepCause), RangeError)
-
-    // Oversized stack rejected by jsonToStatus()
-    assert.throws(
-      () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.Internal,
-          message: 'huge stack',
-          details: [],
-          diagnostics: { stack: 's'.repeat(16_385) },
-        }),
-      RangeError,
-    )
-
-    // Shared node budget across root error + value cause array (1 + 1 + 126 = 128 passes; 127th fails)
-    const ok126 = Array.from({ length: 126 }, (_, i) => i)
-    const okStatus = jsonToStatus({
-      version: 1,
-      code: Code.InvalidArgument,
-      message: '128 nodes',
-      details: [],
-      cause: { kind: 'value', value: ok126 },
+    const deepCause = new GError('wide', {
+      cause: Array.from({ length: 130 }, (_, i) => i),
     })
-    assert.equal(statusToJSON(okStatus).code, Code.InvalidArgument)
+    assert.deepEqual(
+      fromStatus(toStatus(deepCause, { cause: 'include', overflow: 'throw' })).toJSON().cause,
+      { kind: 'omitted', reason: 'size-limit' },
+    )
+
+    // Oversized stack rejected by toStatus()
     assert.throws(
       () =>
-        jsonToStatus({
-          version: 1,
-          code: Code.InvalidArgument,
-          message: '129 nodes',
-          details: [],
-          cause: { kind: 'value', value: Array.from({ length: 127 }, (_, i) => i) },
-        }),
+        toStatus(
+          GError.fromJSON({
+            version: 1,
+            code: Code.Internal,
+            message: 'huge stack',
+            details: [],
+            diagnostics: { stack: 's'.repeat(16_385) },
+          }),
+          { diagnostics: 'include', overflow: 'throw' },
+        ),
       RangeError,
     )
+
+    // Shared node budget across root error + value cause array (1 + 1 + 126 = 128 passes; 127th omits)
+    const ok126 = Array.from({ length: 126 }, (_, i) => i)
+    const okStatus = toStatus(
+      new GError('128 nodes', { code: Code.InvalidArgument, cause: ok126 }),
+      { cause: 'include', overflow: 'throw' },
+    )
+    assert.equal((fromStatus(okStatus).cause as number[]).length, 126)
+    const over129 = toStatus(
+      new GError('129 nodes', {
+        code: Code.InvalidArgument,
+        cause: Array.from({ length: 127 }, (_, i) => i),
+      }),
+      { cause: 'include', overflow: 'throw' },
+    )
+    assert.deepEqual(fromStatus(over129).toJSON().cause, { kind: 'omitted', reason: 'size-limit' })
 
     // Raised budget threading across toStatus() and fromStatus()
     const wideErr = new GError('wide', {
@@ -530,19 +506,14 @@ describe('gerror-protobuf', () => {
     assert.equal((wideRestored.cause as number[]).length, 200)
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 0 }), RangeError)
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 1.5 }), TypeError)
+    const twoNodeStatus = toStatus(new GError('outer', { cause: new GError('inner') }), {
+      cause: 'include',
+    })
+    assert.throws(() => fromStatus(twoNodeStatus, { maxNodes: 1 }), RangeError)
 
-    // maxBytes budget enforced by jsonToStatus()
+    // maxBytes budget enforced by toStatus()
     assert.throws(
-      () =>
-        jsonToStatus(
-          {
-            version: 1,
-            code: Code.Unknown,
-            message: 'x'.repeat(100),
-            details: [],
-          },
-          { maxBytes: 64 },
-        ),
+      () => toStatus(new GError('x'.repeat(100)), { maxBytes: 64, overflow: 'throw' }),
       RangeError,
     )
 
@@ -677,5 +648,33 @@ describe('gerror-protobuf', () => {
       kind: 'omitted',
       reason: 'size-limit',
     })
+
+    // Subclass overriding toJSON() cannot drop RPC redaction or budget options
+    class ZeroArgToJsonSubclass extends GError {
+      override toJSON() {
+        return super.toJSON()
+      }
+    }
+    const subWithSecret = new ZeroArgToJsonSubclass('sub outer', {
+      code: Code.Internal,
+      cause: new GError('secret-inner'),
+    })
+    assert.deepEqual(fromStatus(toStatus(subWithSecret)).toJSON().cause, {
+      kind: 'omitted',
+      reason: 'redacted',
+    })
+    const strictOneNode = { cause: 'include' as const, maxNodes: 1, overflow: 'throw' as const }
+    const oneNodeStatus = toStatus(subWithSecret, strictOneNode)
+    const oneNodeRestored = fromStatus(oneNodeStatus, strictOneNode)
+    assert.deepEqual(oneNodeRestored.toJSON().cause, {
+      kind: 'omitted',
+      reason: 'size-limit',
+    })
+
+    // Subclass overriding code to 0 is rejected by GError.prototype.toJSON
+    class BadCodeFieldSubclass extends GError {
+      override code = 0 as never
+    }
+    assert.throws(() => toStatus(new BadCodeFieldSubclass('x')), TypeError)
   })
 })

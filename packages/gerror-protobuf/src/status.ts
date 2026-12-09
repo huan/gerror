@@ -1,7 +1,7 @@
 /**
  * Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` conversions.
  *
- * Owns `toStatus`, `fromStatus`, `jsonToStatus`, and `statusToJSON` using
+ * Owns `toStatus`, `fromStatus`, and internal `jsonToStatus` / `statusToJSON` using
  * generated Protobuf-ES v2 schemas (`google.rpc.Status`, `gerror.v1.ErrorContext`,
  * `google.rpc.DebugInfo`) while preserving unknown `Any` detail bytes and
  * third-party `DebugInfo` entries.
@@ -135,56 +135,14 @@ function isCanonicalCode(value: number): value is Code {
 }
 
 function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
-  budget.remainingNodes -= 1
-  if (budget.remainingNodes < 0) {
-    throwStatusBudgetError(
-      budget,
-      `Status encoding exceeds maximum node budget (${budget.maxNodes})`,
-    )
-  }
-  if (depth > budget.maxDepth) {
-    throwStatusBudgetError(budget, `Status encoding exceeds maximum depth (${budget.maxDepth})`)
-  }
-  if (data.version !== 1) {
-    throw new TypeError(`Unsupported GErrorJSON version: ${String(data.version)}`)
-  }
-  if (!isCanonicalCode(data.code)) {
-    throw new TypeError(`Invalid GErrorJSON code: ${String(data.code)}`)
-  }
-  if (utf8Bytes(data.message) > MAX_MESSAGE_BYTES) {
-    throwStatusBudgetError(budget, `GErrorJSON.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
-  }
-  if (data.details.length > MAX_DETAILS) {
-    throwStatusBudgetError(budget, `GErrorJSON.details exceeds maximum count (${MAX_DETAILS})`)
-  }
-  if (data.errors !== undefined && data.errors.length > MAX_ERRORS) {
-    throwStatusBudgetError(budget, `GErrorJSON.errors exceeds maximum count (${MAX_ERRORS})`)
-  }
-
   const details = data.details.map((detail) => {
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
       throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
     }
-    if (utf8Bytes(detail.typeUrl) > MAX_TYPE_URL_BYTES) {
-      throwStatusBudgetError(
-        budget,
-        `ErrorDetail.typeUrl exceeds ${MAX_TYPE_URL_BYTES} UTF-8 bytes`,
-      )
-    }
-    const any = detailToAny(detail)
-    if (any.value.byteLength > MAX_DETAIL_BYTES) {
-      throwStatusBudgetError(budget, `ErrorDetail decoded value exceeds ${MAX_DETAIL_BYTES} bytes`)
-    }
-    return any
+    return detailToAny(detail)
   })
 
   if (data.diagnostics?.stack !== undefined) {
-    if (utf8Bytes(data.diagnostics.stack) > MAX_STACK_BYTES) {
-      throwStatusBudgetError(
-        budget,
-        `GErrorJSON.diagnostics.stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`,
-      )
-    }
     const debugInfo = create(DebugInfoSchema, {
       detail: GERROR_STACK_DETAIL_TAG,
       stackEntries: data.diagnostics.stack.split('\n'),
@@ -422,7 +380,7 @@ function encodeStatusWithBudget(data: GErrorJSON, budget: StatusBudget): Status 
  * Low-level, no-policy converter: forwards `data.cause` verbatim without
  * applying `cause: 'redact'` or `overflow: 'degrade'`.
  */
-export function jsonToStatus(data: GErrorJSON, options?: ValidationOptions): Status {
+function jsonToStatus(data: GErrorJSON, options?: ValidationOptions): Status {
   return encodeStatusWithBudget(data, createStatusBudget(options))
 }
 
@@ -432,7 +390,7 @@ export function jsonToStatus(data: GErrorJSON, options?: ValidationOptions): Sta
  * @throws {TypeError} When `status.code` is `0` (`OK`) or `ErrorContext` is duplicated.
  * @throws {RangeError} When recursive depth or node budgets are exceeded.
  */
-export function statusToJSON(status: Status, options?: ValidationOptions): GErrorJSON {
+function statusToJSON(status: Status, options?: ValidationOptions): GErrorJSON {
   const budget = createStatusBudget(options)
   const data = decodeStatusNode(status, 0, budget)
   if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
@@ -479,7 +437,7 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
       configurable: true,
     })
   }
-  const data = gerror.toJSON(effectiveOptions)
+  const data = GError.prototype.toJSON.call(gerror, effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)
   try {
     return encodeStatusWithBudget(data, budget)

@@ -10,9 +10,9 @@
 import { create, type DescMessage, type Registry, toBinary } from '@bufbuild/protobuf'
 import { type Any, AnySchema, anyUnpack } from '@bufbuild/protobuf/wkt'
 import { type Code as ConnectCode, ConnectError } from '@connectrpc/connect'
-import { Code, GError, type GErrorJSON, type SerializationOptions } from 'gerror'
+import { Code, GError, type SerializationOptions } from 'gerror'
 import { DEFAULT_MAX_MESSAGE_BYTES } from 'gerror/limits'
-import { createGErrorRegistry, StatusSchema, statusToJSON, toStatus } from 'gerror-protobuf'
+import { createGErrorRegistry, fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
 
 type OutgoingDetail = {
   desc: DescMessage
@@ -210,11 +210,9 @@ function fromConnectErrorInternal(
     details,
   })
 
-  let data: GErrorJSON
   let gerror: GError
   try {
-    data = statusToJSON(status)
-    gerror = GError.fromJSON(data)
+    gerror = fromStatus(status)
   } catch (err) {
     if (onInvalid === 'fallback' && (err instanceof TypeError || err instanceof RangeError)) {
       const safeCode = isCanonicalCode(rawCode) ? rawCode : Code.Unknown
@@ -229,19 +227,27 @@ function fromConnectErrorInternal(
     throw err
   }
 
-  if (includeLocalCause && data.cause === undefined && error.cause !== undefined) {
-    if (data.errors === undefined && data.diagnostics === undefined) {
-      return new GError(gerror.message, {
-        code: gerror.code,
-        details: gerror.details,
-        cause: error.cause,
-      })
+  if (includeLocalCause) {
+    const data = GError.prototype.toJSON.call(gerror, { diagnostics: 'include', overflow: 'throw' })
+    if (data.cause === undefined) {
+      const localCause = error.cause
+      if (localCause !== undefined) {
+        if (data.errors === undefined && data.diagnostics === undefined) {
+          return new GError(gerror.message, {
+            code: gerror.code,
+            details: gerror.details,
+            cause: localCause,
+          })
+        }
+        const causeData = GError.prototype.toJSON.call(GError.from(localCause), {
+          diagnostics: 'include',
+        })
+        return GError.fromJSON({
+          ...data,
+          cause: { kind: 'error', error: causeData },
+        })
+      }
     }
-    const causeData = GError.from(error.cause).toJSON({ diagnostics: 'include' })
-    return GError.fromJSON({
-      ...data,
-      cause: { kind: 'error', error: causeData },
-    })
   }
   return gerror
 }

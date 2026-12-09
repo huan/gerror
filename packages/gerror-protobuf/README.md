@@ -1,6 +1,6 @@
 # gerror-protobuf
 
-Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](https://github.com/bufbuild/protobuf-es) and `gerror.v1.ErrorContext`.
+Bidirectional `GError` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](https://github.com/bufbuild/protobuf-es) and `gerror.v1.ErrorContext`.
 
 ## Installation
 
@@ -8,41 +8,99 @@ Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` adapter using [Pro
 npm install gerror@next gerror-protobuf@next @bufbuild/protobuf
 ```
 
+## Public API Overview
+
+`gerror-protobuf` exposes **6 functions** plus generated Protobuf-ES v2 schemas and types:
+
+| API | Role | Notes |
+|---|---|---|
+| `toStatus(error, options?)` | Encode `GError` -> `google.rpc.Status` | Defaults `cause: 'redact'`, `overflow: 'degrade'`; non-`GError` maps to `Code.Internal` / `'internal error'` |
+| `fromStatus(status, options?)` | Decode `google.rpc.Status` -> `GError` | Enforces `ValidationOptions` budgets & rejects `OK` (`0`) or duplicate `ErrorContext` |
+| `packDetail(schema, value)` | Pack a Protobuf detail -> `{ typeUrl, value }` | Use in `new GError(..., { details: [...] })` |
+| `unpackDetail(detail, schema)` | Unpack a single `ErrorDetail` -> typed message | Returns `undefined` when `typeUrl` doesn't match `schema.typeName` |
+| `errorInfo(errorOrSnapshot)` | Extract `google.rpc.ErrorInfo` from `GError` or `GErrorJSON` | Returns `undefined` if no `ErrorInfo` detail is present |
+| `createGErrorRegistry(...extraFiles)` | Create a Protobuf-ES v2 `Registry` | Preloaded with `gerror.v1.ErrorContext` + 10 standard `google.rpc.*` detail schemas |
+
+Re-exported schemas & types: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, `OmittedCause_Reason`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `HelpSchema`, `LocalizedMessageSchema`).
+
 ## Quick Start
 
+### 1. Binary `google.rpc.Status` Round-Trip
+
 ```ts
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Code, GError } from 'gerror'
-import {
-  ErrorInfoSchema,
-  fromStatus,
-  StatusSchema,
-  toStatus,
-} from 'gerror-protobuf'
+import { fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
 
 const err = new GError('Puppet not ready', {
   code: Code.FailedPrecondition,
-  cause: new Error('Puppet not started'),
+  cause: new Error('db connection refused'),
 })
 
-// Encode to google.rpc.Status (causes are redacted by default; pass { cause: 'include' } to forward)
+// Wire causes are redacted by default ({ kind: 'omitted', reason: 'redacted' });
+// pass { cause: 'include' } only for trusted internal hops.
 const status = toStatus(err, { cause: 'include' })
 const wireBytes = toBinary(StatusSchema, status)
 
-// Decode back to GError
-const decoded = fromStatus(fromBinary(StatusSchema, wireBytes))
-console.log(decoded.code === Code.FailedPrecondition) // true
-console.log(decoded.cause) // GError: Puppet not started (or undefined when cause is redacted)
+const restored = fromStatus(fromBinary(StatusSchema, wireBytes))
+console.log(restored.code === Code.FailedPrecondition) // true
+console.log(restored.cause) // GError: db connection refused
 ```
 
-## API
+### 2. Typed Details (`ErrorInfo`, `RetryInfo`, etc.)
 
-- `toStatus(error: unknown, options?: SerializationOptions): Status` (defaults `cause` to `'redact'` and `overflow` to `'degrade'`; maps non-`GError` inputs to `Code.Internal` / `'internal error'`)
-- `fromStatus(status: Status): GError`
-- `jsonToStatus(data: GErrorJSON): Status` (low-level, no-policy converter; forwards `data.cause` verbatim)
-- `statusToJSON(status: Status): GErrorJSON`
-- `createGErrorRegistry(...extraFiles): Registry`
-- Re-exported schemas: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `LocalizedMessageSchema`, `HelpSchema`).
+```ts
+import { Code, GError } from 'gerror'
+import {
+  ErrorInfoSchema,
+  errorInfo,
+  fromStatus,
+  packDetail,
+  toStatus,
+} from 'gerror-protobuf'
+
+const err = new GError('Rate limit exceeded', {
+  code: Code.ResourceExhausted,
+  details: [
+    packDetail(ErrorInfoSchema, {
+      domain: 'api.example.com',
+      reason: 'QUOTA_EXCEEDED',
+      metadata: { tier: 'free' },
+    }),
+  ],
+})
+
+const restored = fromStatus(toStatus(err))
+const info = errorInfo(restored)
+console.log(info?.reason, info?.metadata) // 'QUOTA_EXCEEDED' { tier: 'free' }
+```
+
+### 3. ProtoJSON Serialization with `createGErrorRegistry()`
+
+```ts
+import { fromJson, toJson } from '@bufbuild/protobuf'
+import { Code, GError } from 'gerror'
+import { createGErrorRegistry, fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
+
+const registry = createGErrorRegistry()
+const status = toStatus(new GError('Forbidden', { code: Code.PermissionDenied }))
+
+const json = toJson(StatusSchema, status, { registry })
+const restored = fromStatus(fromJson(StatusSchema, json, { registry }))
+console.log(restored.code === Code.PermissionDenied) // true
+```
+
+### 4. Encoding from an Existing `GErrorJSON` Snapshot
+
+If you have a persisted `GErrorJSON` snapshot, restore it with `GError.fromJSON()` first and opt in explicitly if you want verbatim cause, diagnostics, and strict overflow behavior:
+
+```ts
+const status = toStatus(GError.fromJSON(snapshot), {
+  cause: 'include',
+  diagnostics: 'include',
+  overflow: 'throw',
+})
+```
 
 ## Documentation
 

@@ -723,5 +723,29 @@ describe('gerror-connect', () => {
     assert.equal(mappedStr.rawMessage, 'internal error')
     assert.equal(mappedStr.details.length, 0)
     assert.equal(mappedStr.cause, 'internal stack leak')
+
+    // Wire cause short-circuits before reading ConnectError.cause getter; local attachment reads it once
+    let wireCauseCalls = 0
+    const wireWins = new ConnectError('wire wins', Code.Internal as unknown as ConnectCode)
+    wireWins.details.push(...withWireCause.details)
+    Object.defineProperty(wireWins, 'cause', {
+      get() {
+        wireCauseCalls += 1
+        throw new Error('local getter must not run when wire cause exists')
+      },
+    })
+    assert.equal((fromConnectError(wireWins).cause as GError).message, 'inner wire cause')
+    assert.equal(wireCauseCalls, 0)
+
+    let localReads = 0
+    const noWireCause = new ConnectError('local fallback', Code.Internal as unknown as ConnectCode)
+    Object.defineProperty(noWireCause, 'cause', {
+      get() {
+        localReads += 1
+        return 'local-once'
+      },
+    })
+    assert.equal(fromConnectError(noWireCause).cause, 'local-once')
+    assert.equal(localReads, 1)
   })
 })

@@ -19,7 +19,7 @@ import type {
 import { deserializeGError } from './deserialize.ts'
 import { HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance, setGErrorMetadata } from './metadata.ts'
-import { normalizeToGError } from './normalize.ts'
+import { normalizeAggregateMembers, normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
 
 /**
@@ -106,19 +106,16 @@ export class GError extends Error {
     Object.defineProperty(this, 'details', { writable: false, configurable: true })
     markGErrorInstance(this)
     if (options?.errors !== undefined) {
-      const iter = options.errors as Iterable<unknown>
-      if (
-        typeof iter !== 'object' ||
-        iter === null ||
-        typeof iter[Symbol.iterator] !== 'function'
-      ) {
+      const errors = options.errors as Iterable<unknown>
+      if (errors === null || typeof errors[Symbol.iterator] !== 'function') {
         throw new TypeError('GError options.errors must be an iterable')
       }
-      const normalizedErrors: Error[] = []
-      for (const member of iter) {
-        normalizedErrors.push(GError.from(member))
-      }
-      if (normalizedErrors.length > 0) {
+      const normalizedErrors = normalizeAggregateMembers(
+        errors,
+        GError.isGError,
+        (msg, opts) => new GError(msg, opts),
+      )
+      if (normalizedErrors !== undefined) {
         setGErrorMetadata(this, { errors: normalizedErrors })
       }
     }

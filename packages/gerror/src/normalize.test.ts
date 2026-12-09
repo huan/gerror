@@ -103,28 +103,58 @@ describe('GError.from()', () => {
     assert.equal(GError.from(throwingProtoProxy).code, Code.Unknown)
   })
 
-  it('maps native AbortError and TimeoutError to Cancelled and DeadlineExceeded', () => {
-    const domAbort = new DOMException('aborted', 'AbortError')
-    const fromDomAbort = GError.from(domAbort)
-    assert.equal(fromDomAbort.code, Code.Cancelled)
-    assert.equal(fromDomAbort.cause, domAbort)
-    assert.equal(fromDomAbort.diagnostics, undefined)
+  it('maps native AbortError and TimeoutError to Cancelled and DeadlineExceeded', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const fromAbortSignal = GError.from(controller.signal.reason)
+    assert.equal(fromAbortSignal.code, Code.Cancelled)
+    assert.equal(fromAbortSignal.cause, controller.signal.reason)
+    assert.equal(fromAbortSignal.diagnostics, undefined)
 
-    const domTimeout = new DOMException('timed out', 'TimeoutError')
-    const fromDomTimeout = GError.from(domTimeout)
-    assert.equal(fromDomTimeout.code, Code.DeadlineExceeded)
-    assert.equal(fromDomTimeout.cause, domTimeout)
-    assert.equal(fromDomTimeout.diagnostics, undefined)
-
-    const nodeAbort = Object.assign(new Error('The operation was aborted'), {
-      name: 'AbortError',
-      code: 'ABORT_ERR',
+    const timeoutSignal = AbortSignal.timeout(1)
+    await new Promise<void>((resolve) => {
+      timeoutSignal.addEventListener('abort', () => resolve(), { once: true })
     })
-    const fromNodeAbort = GError.from(nodeAbort)
-    assert.equal(fromNodeAbort.code, Code.Cancelled)
-    assert.equal(fromNodeAbort.cause, nodeAbort)
+    const fromTimeoutSignal = GError.from(timeoutSignal.reason)
+    assert.equal(fromTimeoutSignal.code, Code.DeadlineExceeded)
+    assert.equal(fromTimeoutSignal.cause, timeoutSignal.reason)
 
-    // Plain object spoofing name: 'AbortError' is not a native Error and stays Unknown
-    assert.equal(GError.from({ name: 'AbortError', message: 'fake' }).code, Code.Unknown)
+    // Real Node timers/promises AbortError (not instanceof DOMException)
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const { setTimeout: delay } = await import('node:timers/promises')
+      const c = new AbortController()
+      c.abort()
+      await assert.rejects(
+        () => delay(50, undefined, { signal: c.signal }),
+        (err: unknown) => {
+          const g = GError.from(err)
+          assert.equal(g.code, Code.Cancelled)
+          assert.equal(g.cause, err)
+          return true
+        },
+      )
+
+      const vm = await import('node:vm')
+      const foreignAbort = vm.runInNewContext(
+        'Object.assign(new Error("vm abort"), { name: "AbortError" })',
+      )
+      assert.equal(GError.from(foreignAbort).code, Code.Cancelled)
+      const foreignTimeout = vm.runInNewContext(
+        'Object.assign(new Error("vm timeout"), { name: "TimeoutError" })',
+      )
+      assert.equal(GError.from(foreignTimeout).code, Code.DeadlineExceeded)
+    }
+
+    // Other DOMException names stay Unknown
+    assert.equal(GError.from(new DOMException('missing', 'NotFoundError')).code, Code.Unknown)
+
+    // Object.create(Error.prototype) and Proxy(Error) are not Error.isError and take object path
+    const protoOnly = Object.assign(Object.create(Error.prototype), {
+      name: 'AbortError',
+      message: 'proto',
+    })
+    assert.equal(GError.from(protoOnly).code, Code.Unknown)
+    const proxied = new Proxy(new DOMException('p', 'AbortError'), {})
+    assert.equal(GError.from(proxied).code, Code.Unknown)
   })
 })

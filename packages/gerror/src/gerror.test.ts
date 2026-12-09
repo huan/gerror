@@ -197,6 +197,42 @@ describe('GError', () => {
     assert.equal(emptyAgg.errors, undefined)
     assert.equal(emptyAgg.toJSON().errors, undefined)
 
+    // String iterable matches Iterable<unknown> / AggregateError
+    const strAgg = new GError('str', { code: Code.Internal, errors: 'ab' })
+    assert.deepEqual(
+      strAgg.errors?.map((e) => e.message),
+      ['a', 'b'],
+    )
+
+    // Primitive members do not get a fabricated local stack under diagnostics: 'include'
+    const jsonWithDiag = agg.toJSON({ diagnostics: 'include' })
+    assert.equal(jsonWithDiag.errors?.[2]?.diagnostics, undefined)
+
+    // Lazy generator stops at DEFAULT_MAX_ERRORS + 1 (33) and closes cleanly via return()
+    let pulls = 0
+    let closed = false
+    function* millionErrors() {
+      try {
+        for (let i = 0; i < 1_000_000; i += 1) {
+          pulls += 1
+          yield new Error(`e-${i}`)
+        }
+      } finally {
+        closed = true
+      }
+    }
+    const boundedAgg = new GError('bounded', { code: Code.Internal, errors: millionErrors() })
+    assert.equal(boundedAgg.errors?.length, 33)
+    assert.equal(pulls, 33)
+    assert.equal(closed, true)
+
+    // Throwing iterator surfaces its own error
+    function* throwingIter() {
+      yield new Error('first')
+      throw new RangeError('iter boom')
+    }
+    assert.throws(() => new GError('bad iter', { errors: throwingIter() }), /iter boom/)
+
     assert.throws(() => new GError('bad', { errors: 123 as never }), TypeError)
     assert.throws(() => new GError('bad', { errors: null as never }), TypeError)
   })

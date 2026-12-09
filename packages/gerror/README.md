@@ -76,7 +76,16 @@ try {
 }
 ```
 
-> **Important:** Use `GError.from(thrown)` for arbitrary thrown values (`Code.Unknown`). To restore a serialized `GErrorJSON` snapshot *with* its `Code`, use `GError.fromJSON(json)`.
+> **Important:** Use `GError.from(thrown)` for arbitrary thrown values (`Code.Unknown` by default). To restore a serialized `GErrorJSON` snapshot *with* its `Code`, use `GError.fromJSON(json)`.
+>
+> **Standard `GError.from()` inferences (two rules only):**
+>
+> | Input (`Error.isError(val)`) | Mapped `Code` | Preserved `cause` |
+> |---|---|---|
+> | `name === 'AbortError'` (`DOMException`, Node `AbortError`) | `Code.Cancelled` (`1`) | Original error |
+> | `name === 'TimeoutError'` (`AbortSignal.timeout()`) | `Code.DeadlineExceeded` (`4`) | Original error |
+>
+> **Aggregate construction:** Pass `errors` directly to `new GError('batch failed', { code: Code.Internal, errors })` alongside any `Iterable<unknown>`.
 
 ### 3. Plain JSON Snapshots (`toJSON` / `fromJSON` / `JSON.stringify`)
 

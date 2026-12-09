@@ -12,13 +12,16 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 find_tarball() {
   local prefix="$1"
-  local match
-  match="$(find "$TARBALL_DIR" -maxdepth 1 -type f -name "${prefix}-[0-9]*.tgz" | head -n 1)"
-  if [[ -z $match ]]; then
-    echo "Missing tarball for $prefix in $TARBALL_DIR" >&2
+  local matches=()
+  while IFS= read -r line; do
+    [[ -n $line ]] && matches+=("$line")
+  done < <(find "$TARBALL_DIR" -maxdepth 1 -type f -name "${prefix}-[0-9]*.tgz" | sort)
+
+  if [[ ${#matches[@]} -ne 1 ]]; then
+    echo "Expected exactly 1 tarball for $prefix in $TARBALL_DIR, found ${#matches[@]}" >&2
     exit 1
   fi
-  echo "$match"
+  echo "${matches[0]}"
 }
 
 GERROR_TGZ="$(find_tarball "gerror")"

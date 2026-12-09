@@ -80,6 +80,7 @@ export interface GErrorOptions extends ErrorOptions {
  */
 export interface SerializationOptions {
   readonly diagnostics?: 'omit' | 'include'
+  readonly cause?: 'redact' | 'include'
   readonly overflow?: 'throw' | 'degrade'
   readonly maxDepth?: number
   readonly maxNodes?: number

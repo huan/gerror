@@ -77,6 +77,7 @@ export function fitDegradedMessage(
  */
 export interface ResolvedSerializationPolicy {
   readonly diagnostics: 'omit' | 'include'
+  readonly cause: 'redact' | 'include'
   readonly overflow: 'throw' | 'degrade'
   readonly maxDepth: number
   readonly maxNodes: number
@@ -214,6 +215,7 @@ export function resolveSerializationPolicy(
   if (options === undefined) {
     return {
       diagnostics: 'omit',
+      cause: 'include',
       overflow: 'throw',
       maxDepth: DEFAULT_MAX_DEPTH,
       maxNodes: DEFAULT_MAX_NODES,
@@ -224,9 +226,14 @@ export function resolveSerializationPolicy(
     throw new TypeError('SerializationOptions must be an object')
   }
 
-  const diagnostics = options.diagnostics ?? 'omit'
+  const diagnostics = options.diagnostics === undefined ? 'omit' : options.diagnostics
   if (diagnostics !== 'omit' && diagnostics !== 'include') {
     throw new TypeError("SerializationOptions.diagnostics must be 'omit' or 'include'")
+  }
+
+  const cause = options.cause === undefined ? 'include' : options.cause
+  if (cause !== 'redact' && cause !== 'include') {
+    throw new TypeError("SerializationOptions.cause must be 'redact' or 'include'")
   }
 
   const overflow = options.overflow === undefined ? 'throw' : options.overflow
@@ -240,6 +247,7 @@ export function resolveSerializationPolicy(
 
   return {
     diagnostics,
+    cause,
     overflow,
     maxDepth: resolveLimit(options.maxDepth, DEFAULT_MAX_DEPTH, HARD_CAP_MAX_DEPTH, 'maxDepth'),
     maxNodes: resolveLimit(options.maxNodes, DEFAULT_MAX_NODES, HARD_CAP_MAX_NODES, 'maxNodes'),

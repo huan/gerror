@@ -48,7 +48,7 @@ describe('gerror-connect', () => {
       cause: new GError('upstream timeout', { code: Code.DeadlineExceeded }),
     })
 
-    const connectErr = toConnectError(gerr)
+    const connectErr = toConnectError(gerr, { cause: 'include' })
     assert.equal(connectErr instanceof ConnectError, true)
     assert.equal(connectErr.code, ConnectCode.FailedPrecondition)
     assert.equal(connectErr.rawMessage, 'puppet not ready')
@@ -157,6 +157,7 @@ describe('gerror-connect', () => {
               code: Code.PermissionDenied,
               cause: new GError('missing scope', { code: Code.Unauthenticated }),
             }),
+            { cause: 'include' },
           )
         },
         async *streamEvents() {
@@ -211,7 +212,7 @@ describe('gerror-connect', () => {
       ...withOmittedCause.toData(),
       errors: agg.toData().errors,
     }
-    const connectErr = toConnectError(GError.fromData(combinedData))
+    const connectErr = toConnectError(GError.fromData(combinedData), { cause: 'include' })
     connectErr.cause = new Error('local connect cause')
 
     const restored = fromConnectError(connectErr)
@@ -233,11 +234,22 @@ describe('gerror-connect', () => {
       code: Code.InvalidArgument,
       cause: { field: 'email' },
     })
-    const connectErr = toConnectError(err, { registry: customRegistry })
+    const connectErr = toConnectError(err, { registry: customRegistry, cause: 'include' })
     const restored = fromConnectError(connectErr)
     assert.equal(restored.code, Code.InvalidArgument)
     assert.equal(restored.message, 'custom registry')
     assert.deepEqual(restored.cause, { field: 'email' })
+
+    // Default toConnectError() redacts wire cause while preserving local connectError.cause
+    const dbCause = new Error('database detail')
+    const defaultConnect = toConnectError(
+      new GError('Save failed', { code: Code.Unavailable, cause: dbCause }),
+    )
+    assert.equal(defaultConnect.cause, dbCause)
+    assert.deepEqual(fromConnectError(defaultConnect).toData().cause, {
+      kind: 'omitted',
+      reason: 'redacted',
+    })
   })
 
   it('forwards unregistered unknown Any detail bytes across ConnectRPC wire hops', async () => {
@@ -645,6 +657,7 @@ describe('gerror-connect', () => {
     // 3. Invalid options throw TypeError and caller-thrown getter sentinels propagate by identity in both modes
     assert.throws(() => toConnectError(new Error('x'), null as never), TypeError)
     assert.throws(() => toConnectError(new Error('x'), { overflow: 'bad' as never }), TypeError)
+    assert.throws(() => toConnectError(new Error('x'), { cause: 'bad' as never }), TypeError)
 
     for (const sentinel of [
       new TypeError('relay getter TypeError'),
@@ -691,6 +704,7 @@ describe('gerror-connect', () => {
     // Relaying a ConnectError with wire ErrorContext cause (and no local .cause) preserves decoded wire cause on .cause
     const withWireCause = toConnectError(
       new GError('outer', { code: Code.Unavailable, cause: new Error('inner wire cause') }),
+      { cause: 'include' },
     )
     const wireOnlyUpstream = new ConnectError(
       withWireCause.rawMessage,

@@ -12,7 +12,7 @@
  * Excludes `OK` (`0`), which represents success and is rejected by `GError`.
  * Numeric values match `google.rpc.Code` in `google/rpc/code.proto`.
  */
-export const Code = {
+export const Code = Object.freeze({
   Cancelled: 1,
   Unknown: 2,
   InvalidArgument: 3,
@@ -29,7 +29,7 @@ export const Code = {
   Unavailable: 14,
   DataLoss: 15,
   Unauthenticated: 16,
-} as const
+} as const)
 
 /**
  * Union of canonical Google RPC failure code numbers (1–16).

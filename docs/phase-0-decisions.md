@@ -25,7 +25,7 @@
 1. **Validation exceptions:** Throw standard `TypeError` (invalid types, schema, version, Base64, or `Code`), `RangeError` (budget/limit exceeded), and `SyntaxError` (from `JSON.parse` in `parse()`). Core exports only `GError`, `Code`, and public types.
 2. **Aggregate & per-detail limits:** `maxErrors = 32` (aggregate members per node, also bounded by shared `maxNodes = 128`), `maxDetailBytes = 16384` (decoded bytes per detail), `maxTypeUrlBytes = 512` (UTF-8 bytes), alongside `maxDepth = 8`, `maxBytes = 65536`, `message` 8192B, `stack` 16384B, and `32` details.
 3. **Caller-supplied `SerializationOptions` limits:** Allow lowering limits; clamp values above hard caps (`maxDepth <= 32`, `maxNodes <= 1024`, `maxBytes <= 1048576`) and reject non-positive, non-integer, or non-finite values.
-4. **Strict schema keys:** Reject unexpected own keys on `GErrorData`, `ErrorDiagnostics`, `ErrorDetail`, and `ErrorCause` when decoding `version: 1`.
+4. **Strict schema keys (`#24` Row 9 amendment):** Reject unexpected own keys on `ErrorDiagnostics`, `ErrorDetail`, and `ErrorCause` when decoding `version: 1`; ignore unknown root keys on `GErrorData` (`version: 1`) so `2.1` readers remain forward-compatible with additive `2.2` fields.
 5. **Cause, sparse arrays, and truncation:**
    - Absent `cause` or explicit `cause: undefined` omits `cause`; explicit `cause: null` maps to `{ kind: 'value', value: null }`.
    - Sparse arrays in `value` causes normalize holes to `null` (matching `JSON.stringify`).

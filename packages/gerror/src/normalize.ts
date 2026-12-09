@@ -4,8 +4,9 @@
  * Owns safe property inspection, primitive/object classification, and bounded
  * cycle-safe traversal for `GError.from()`. Never infers canonical RPC codes
  * from Node error codes or arbitrary `.code` fields, and never executes remote
- * constructors or `toJSON` hooks. Preserves original diagnostics and aggregate
- * members in private metadata.
+ * constructors or `toJSON` hooks. Wraps non-aggregate native `Error`s with
+ * `cause: original` and preserves `AggregateError` members and plain-object
+ * diagnostics in private metadata.
  */
 
 import { Code } from './code.ts'
@@ -126,9 +127,11 @@ function extractDiagnostics(target: object): ErrorDiagnostics | undefined {
  * Normalizes any `unknown` thrown value into a `GError` instance.
  *
  * - Existing `GError` instances are returned as-is (idempotent).
- * - `Error` instances, `AggregateError`s, and plain objects extract `message`,
- *   `cause`, aggregate members, and original diagnostics defensively without
- *   inferring `Code` from arbitrary `.code` values.
+ * - Non-aggregate `Error` instances are wrapped directly via `cause: original`
+ *   to preserve `instanceof` and throw-site stacks.
+ * - `AggregateError`s and plain objects extract `message`, `cause`, aggregate
+ *   members, and original diagnostics defensively without inferring `Code` from
+ *   arbitrary `.code` values.
  * - Primitives, `null`, `undefined`, `symbol`, `bigint`, and `function`
  *   produce bounded `Unknown` `GError` instances.
  * - Cyclic references in `cause` chains are bounded with `activePath` tracking.

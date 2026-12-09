@@ -123,4 +123,26 @@ describe('GError', () => {
     const parsed = JSON.parse(json) as { diagnostics?: { name?: string } }
     assert.equal(parsed.diagnostics?.name, 'AggregateError')
   })
+
+  it('supports typed subclasses with class-field or super() code overrides', () => {
+    class NotFoundError extends GError {
+      override readonly code = Code.NotFound
+    }
+    const sub = new NotFoundError('missing')
+    assert.equal(sub instanceof NotFoundError, true)
+    assert.equal(GError.isGError(sub), true)
+    assert.equal(sub.code, Code.NotFound)
+    assert.equal(sub.toData().code, Code.NotFound)
+
+    class SuperNotFoundError extends GError {
+      constructor(msg: string) {
+        super(msg, { code: Code.NotFound })
+      }
+    }
+    const superSub = new SuperNotFoundError('missing')
+    assert.equal(superSub.code, Code.NotFound)
+    assert.throws(() => {
+      ;(superSub as { code: Code }).code = Code.Internal
+    }, TypeError)
+  })
 })

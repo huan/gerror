@@ -80,8 +80,16 @@ export class GError extends Error {
    * Creates a new `GError` with native `Error` behavior and optional RPC code,
    * `details`, and `cause`.
    *
+   * Follows native `Error` / `InstallErrorCause` semantics: non-object `options`
+   * (such as `null`) are ignored, and `cause` is forwarded only when `options`
+   * is a non-null object containing `'cause'`.
+   *
+   * Subclasses should pass `code`/`details` through `super()` or validate
+   * overridden fields, as `code` and `details` are defined as non-writable
+   * (`writable: false, configurable: true`) own properties.
+   *
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
-   *   `options.details` is malformed.
+   *   `options.details` is malformed or has invalid Base64 `value`.
    */
   constructor(message: string, options?: GErrorOptions) {
     const hasCause = typeof options === 'object' && options !== null && 'cause' in options
@@ -90,8 +98,8 @@ export class GError extends Error {
 
     this.code = options?.code === undefined ? Code.Unknown : assertCode(options.code)
     this.details = copyDetails(options?.details)
-    Object.defineProperty(this, 'code', { writable: false, configurable: false })
-    Object.defineProperty(this, 'details', { writable: false, configurable: false })
+    Object.defineProperty(this, 'code', { writable: false, configurable: true })
+    Object.defineProperty(this, 'details', { writable: false, configurable: true })
     markGErrorInstance(this)
   }
 
@@ -133,7 +141,8 @@ export class GError extends Error {
    * Existing `GError` instances are returned unchanged. Native `Error`s,
    * `AggregateError`s, primitives, `null`, `undefined`, and plain objects are
    * safely wrapped as `Code.Unknown` without inferring RPC codes from
-   * arbitrary `.code` properties.
+   * arbitrary `.code` properties. Static factories always return base `GError`
+   * instances (not subclass instances).
    */
   static from(value: unknown): GError {
     return normalizeToGError(

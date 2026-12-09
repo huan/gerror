@@ -209,10 +209,11 @@ export class GError extends Error {
   }
 
   /**
-   * Returns `this.toData()` with the default safe disclosure policy.
+   * Returns `this.toData({ overflow: 'degrade' })` with the default safe
+   * disclosure policy (`diagnostics: 'omit'`).
    */
   toJSON (): GErrorData {
-    return this.toData()
+    return this.toData({ overflow: 'degrade' })
   }
 }
 

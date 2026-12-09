@@ -26,8 +26,10 @@ import {
   detailToAny,
   ERROR_CONTEXT_TYPE_URL,
   GERROR_STACK_DETAIL_TAG,
+  isStatusBudgetError,
   jsonToProtoValue,
   protoValueToJson,
+  statusBudgetError,
 } from './details.ts'
 import {
   type ErrorContext,
@@ -132,10 +134,10 @@ function encodeStatusNode (
 ): Status {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
-    throw new RangeError(`Status encoding exceeds maximum node budget (${budget.maxNodes})`)
+    throw statusBudgetError(`Status encoding exceeds maximum node budget (${budget.maxNodes})`)
   }
   if (depth > budget.maxDepth) {
-    throw new RangeError(`Status encoding exceeds maximum depth (${budget.maxDepth})`)
+    throw statusBudgetError(`Status encoding exceeds maximum depth (${budget.maxDepth})`)
   }
   if (data.version !== 1) {
     throw new TypeError(`Unsupported GErrorData version: ${String(data.version)}`)
@@ -144,13 +146,13 @@ function encodeStatusNode (
     throw new TypeError(`Invalid GErrorData code: ${String(data.code)}`)
   }
   if (utf8Bytes(data.message) > MAX_MESSAGE_BYTES) {
-    throw new RangeError(`GErrorData.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
+    throw statusBudgetError(`GErrorData.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
   }
   if (data.details.length > MAX_DETAILS) {
-    throw new RangeError(`GErrorData.details exceeds maximum count (${MAX_DETAILS})`)
+    throw statusBudgetError(`GErrorData.details exceeds maximum count (${MAX_DETAILS})`)
   }
   if (data.errors !== undefined && data.errors.length > MAX_ERRORS) {
-    throw new RangeError(`GErrorData.errors exceeds maximum count (${MAX_ERRORS})`)
+    throw statusBudgetError(`GErrorData.errors exceeds maximum count (${MAX_ERRORS})`)
   }
 
   const details = data.details.map((detail) => {
@@ -158,18 +160,18 @@ function encodeStatusNode (
       throw new TypeError('GErrorData.details must not manually include gerror.v1.ErrorContext')
     }
     if (utf8Bytes(detail.typeUrl) > MAX_TYPE_URL_BYTES) {
-      throw new RangeError(`ErrorDetail.typeUrl exceeds ${MAX_TYPE_URL_BYTES} UTF-8 bytes`)
+      throw statusBudgetError(`ErrorDetail.typeUrl exceeds ${MAX_TYPE_URL_BYTES} UTF-8 bytes`)
     }
     const any = detailToAny(detail)
     if (any.value.byteLength > MAX_DETAIL_BYTES) {
-      throw new RangeError(`ErrorDetail decoded value exceeds ${MAX_DETAIL_BYTES} bytes`)
+      throw statusBudgetError(`ErrorDetail decoded value exceeds ${MAX_DETAIL_BYTES} bytes`)
     }
     return any
   })
 
   if (data.diagnostics?.stack !== undefined) {
     if (utf8Bytes(data.diagnostics.stack) > MAX_STACK_BYTES) {
-      throw new RangeError(`GErrorData.diagnostics.stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`)
+      throw statusBudgetError(`GErrorData.diagnostics.stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`)
     }
     const debugInfo = create(DebugInfoSchema, {
       detail: GERROR_STACK_DETAIL_TAG,
@@ -225,7 +227,7 @@ function encodeStatusNode (
   if (hasContext) {
     const packedContext = anyPack(ErrorContextSchema, ctx)
     if (packedContext.value.byteLength > MAX_CONTEXT_WIRE_BYTES) {
-      throw new RangeError(`ErrorContext exceeds ${MAX_CONTEXT_WIRE_BYTES} bytes`)
+      throw statusBudgetError(`ErrorContext exceeds ${MAX_CONTEXT_WIRE_BYTES} bytes`)
     }
     details.push(packedContext)
   }
@@ -376,10 +378,26 @@ function decodeStatusNode (
 /**
  * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
  */
+function degradeStatusData (data: GErrorData): GErrorData {
+  let cause: ErrorCause | undefined
+  if (data.cause !== undefined) {
+    cause = data.cause.kind === 'omitted'
+      ? data.cause
+      : { kind: 'omitted', reason: 'size-limit' }
+  }
+  return {
+    version: 1,
+    code: data.code,
+    message: data.message,
+    details: [],
+    ...(cause !== undefined ? { cause } : {}),
+  }
+}
+
 export function dataToStatus (data: GErrorData, options?: ValidationOptions): Status {
   const budget = createStatusBudget(options)
   if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
-    throw new RangeError(`GErrorData exceeds maximum serialized size (${budget.maxBytes} bytes)`)
+    throw statusBudgetError(`GErrorData exceeds maximum serialized size (${budget.maxBytes} bytes)`)
   }
   return encodeStatusNode(data, 0, budget)
 }
@@ -400,11 +418,23 @@ export function statusToData (status: Status, options?: ValidationOptions): GErr
 }
 
 /**
- * Normalizes `error` to a `GError`, serializes it under `options`, and converts
- * it to a `google.rpc.Status` message.
+ * Normalizes `error` to a `GError`, serializes it under `options` (defaulting
+ * `overflow` to `'degrade'`), and converts it to a `google.rpc.Status` message.
  */
 export function toStatus (error: unknown, options?: SerializationOptions): Status {
-  return dataToStatus(GError.from(error).toData(options), options)
+  const effectiveOptions: SerializationOptions = {
+    ...options,
+    overflow: options?.overflow ?? 'degrade',
+  }
+  const data = GError.from(error).toData(effectiveOptions)
+  try {
+    return dataToStatus(data, effectiveOptions)
+  } catch (err) {
+    if (effectiveOptions.overflow === 'degrade' && isStatusBudgetError(err)) {
+      return dataToStatus(degradeStatusData(data), effectiveOptions)
+    }
+    throw err
+  }
 }
 
 /**

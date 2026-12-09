@@ -250,4 +250,94 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     const sparseBudget = new GError('sparse-budget', { cause: hugeSparse }).toData({ maxNodes: 2 })
     assert.deepEqual(sparseBudget.cause, { kind: 'omitted', reason: 'size-limit' })
   })
+
+  it('supports overflow: degrade in toJSON() and opt-in stringify()/toData(), while keeping strict defaults and propagating caller errors', () => {
+    const encoder = new TextEncoder()
+
+    // 1. Oversized message & details degrade in toJSON() / JSON.stringify({ err }), while toData() / stringify() throw by default
+    const hugeMsg = new GError('x'.repeat(9000), { code: Code.InvalidArgument })
+    assert.throws(() => hugeMsg.toData(), RangeError)
+    assert.throws(() => GError.stringify(hugeMsg), RangeError)
+
+    const jsonSnap = hugeMsg.toJSON()
+    assert.equal(jsonSnap.code, Code.InvalidArgument)
+    assert.equal(jsonSnap.details.length, 0)
+    assert.equal(jsonSnap.cause, undefined) // no fabricated cause
+    assert.ok(encoder.encode(jsonSnap.message).byteLength <= 8192)
+    assert.equal(jsonSnap.message.endsWith('…'), true)
+    assert.doesNotThrow(() => JSON.stringify({ err: hugeMsg }))
+
+    const degradedString = GError.stringify(hugeMsg, { overflow: 'degrade' })
+    assert.deepEqual(JSON.parse(degradedString), jsonSnap)
+
+    // 2. Short primary message is preserved verbatim when only details/cause overflow
+    const manyDetails = new GError('short msg', {
+      code: Code.PermissionDenied,
+      details: Array.from({ length: 33 }, () => ({ typeUrl: 'a', value: '' })),
+      cause: { detail: 'real-cause' },
+    })
+    const degradedDetails = manyDetails.toJSON()
+    assert.equal(degradedDetails.message, 'short msg')
+    assert.deepEqual(degradedDetails.details, [])
+    assert.deepEqual(degradedDetails.cause, { kind: 'omitted', reason: 'size-limit' })
+
+    // 3. Preserves existing omittedCause provenance (e.g. 'redacted') when another field overflows
+    const rehydratedRedacted = GError.fromData({
+      version: 1,
+      code: Code.NotFound,
+      message: 'x'.repeat(100),
+      details: [],
+      cause: { kind: 'omitted', reason: 'redacted' },
+    })
+    const degradedRedacted = rehydratedRedacted.toData({ overflow: 'degrade', maxBytes: 120 })
+    assert.deepEqual(degradedRedacted.cause, { kind: 'omitted', reason: 'redacted' })
+    assert.ok(encoder.encode(JSON.stringify(degradedRedacted)).byteLength <= 120)
+
+    // 4. Exact-fit and 1-byte-too-small maxBytes with escaped JSON chars and multi-byte emoji
+    const tricky = new GError('hi "🚀"\\nend', {
+      code: Code.Unknown,
+      details: Array.from({ length: 33 }, () => ({ typeUrl: 'a', value: '' })),
+    })
+    const verbatimBytes = encoder.encode(
+      JSON.stringify({ version: 1, code: Code.Unknown, message: 'hi "🚀"\\nend', details: [] }),
+    ).byteLength
+    const exactFit = tricky.toData({ overflow: 'degrade', maxBytes: verbatimBytes })
+    assert.equal(exactFit.message, 'hi "🚀"\\nend')
+    const oneByteTooSmall = tricky.toData({ overflow: 'degrade', maxBytes: verbatimBytes - 1 })
+    assert.equal(oneByteTooSmall.message.endsWith('…'), true)
+    assert.ok(encoder.encode(JSON.stringify(oneByteTooSmall)).byteLength <= verbatimBytes - 1)
+
+    // 5. Tiny maxBytes that cannot fit even an empty message throws RangeError
+    assert.throws(() => tricky.toData({ overflow: 'degrade', maxBytes: 16 }), RangeError)
+
+    // 6. Invalid overflow option throws TypeError
+    assert.throws(() => tricky.toData({ overflow: 'ignore' as never }), TypeError)
+
+    // 7. Throwing detailPolicy (even RangeError) propagates and is NEVER retried under overflow: 'degrade'
+    let policyCalls = 0
+    const oneDetail = new GError('one detail', {
+      details: [{ typeUrl: 'a', value: '' }],
+    })
+    assert.throws(
+      () =>
+        oneDetail.toData({
+          overflow: 'degrade',
+          detailPolicy: () => {
+            policyCalls += 1
+            throw new RangeError('policy exploded')
+          },
+        }),
+      /policy exploded/,
+    )
+    assert.equal(policyCalls, 1)
+
+    // 8. Throwing user cause getter (RangeError) propagates under overflow: 'degrade'
+    const hostileCauseErr = new GError('hostile')
+    Object.defineProperty(hostileCauseErr, 'cause', {
+      get () {
+        throw new RangeError('getter RangeError')
+      },
+    })
+    assert.throws(() => hostileCauseErr.toData({ overflow: 'degrade' }), /getter RangeError/)
+  })
 })

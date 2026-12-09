@@ -26,11 +26,77 @@ const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
+const budgetRangeErrors = new WeakSet<RangeError>()
+
+/**
+ * Creates a `RangeError` tagged as a library-detected budget/limit overflow
+ * so `overflow: 'degrade'` never swallows caller or engine `RangeError`s.
+ */
+export function budgetRangeError (message: string): RangeError {
+  const err = new RangeError(message)
+  budgetRangeErrors.add(err)
+  return err
+}
+
+/**
+ * Returns `true` only for `RangeError` instances created by `budgetRangeError()`.
+ */
+export function isBudgetRangeError (value: unknown): value is RangeError {
+  return value instanceof RangeError && budgetRangeErrors.has(value)
+}
+
+/**
+ * Fits `rawMessage` into `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (measured on
+ * the emitted `JSON.stringify(buildEnvelope(msg))`), preserving short messages
+ * verbatim and truncating on a UTF-8 boundary with `"…"` when over budget.
+ *
+ * @throws {RangeError} When even an empty message envelope exceeds `maxBytes`.
+ */
+export function fitDegradedMessage (
+  rawMessage: string,
+  buildEnvelope: (message: string) => unknown,
+  maxBytes: number,
+): string {
+  if (
+    utf8ByteLength(rawMessage) <= DEFAULT_MAX_MESSAGE_BYTES &&
+    utf8ByteLength(JSON.stringify(buildEnvelope(rawMessage))) <= maxBytes
+  ) {
+    return rawMessage
+  }
+
+  let lo = 0
+  let hi = Math.min(utf8ByteLength(rawMessage), Math.max(0, DEFAULT_MAX_MESSAGE_BYTES - 3))
+  let best: string | undefined
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const candidate = `${truncateUtf8(rawMessage, mid)}…`
+    if (
+      utf8ByteLength(candidate) <= DEFAULT_MAX_MESSAGE_BYTES &&
+      utf8ByteLength(JSON.stringify(buildEnvelope(candidate))) <= maxBytes
+    ) {
+      best = candidate
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+
+  if (best !== undefined) {
+    return best
+  }
+  if (utf8ByteLength(JSON.stringify(buildEnvelope(''))) <= maxBytes) {
+    return ''
+  }
+  throw budgetRangeError(`Minimal degraded GErrorData exceeds maxBytes (${maxBytes})`)
+}
+
 /**
  * Resolved, validated serialization policy with clamped budgets.
  */
 export interface ResolvedSerializationPolicy {
   readonly diagnostics: 'omit' | 'include'
+  readonly overflow: 'throw' | 'degrade'
   readonly maxDepth: number
   readonly maxNodes: number
   readonly maxBytes: number
@@ -165,6 +231,7 @@ export function resolveSerializationPolicy (
   if (options === undefined) {
     return {
       diagnostics: 'omit',
+      overflow: 'throw',
       maxDepth: DEFAULT_MAX_DEPTH,
       maxNodes: DEFAULT_MAX_NODES,
       maxBytes: DEFAULT_MAX_BYTES,
@@ -179,12 +246,18 @@ export function resolveSerializationPolicy (
     throw new TypeError("SerializationOptions.diagnostics must be 'omit' or 'include'")
   }
 
+  const overflow = options.overflow ?? 'throw'
+  if (overflow !== 'throw' && overflow !== 'degrade') {
+    throw new TypeError("SerializationOptions.overflow must be 'throw' or 'degrade'")
+  }
+
   if (options.detailPolicy !== undefined && typeof options.detailPolicy !== 'function') {
     throw new TypeError('SerializationOptions.detailPolicy must be a function')
   }
 
   return {
     diagnostics,
+    overflow,
     maxDepth: resolveLimit(options.maxDepth, DEFAULT_MAX_DEPTH, HARD_CAP_MAX_DEPTH, 'maxDepth'),
     maxNodes: resolveLimit(options.maxNodes, DEFAULT_MAX_NODES, HARD_CAP_MAX_NODES, 'maxNodes'),
     maxBytes: resolveLimit(options.maxBytes, DEFAULT_MAX_BYTES, HARD_CAP_MAX_BYTES, 'maxBytes'),

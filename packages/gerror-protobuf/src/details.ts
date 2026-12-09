@@ -32,6 +32,25 @@ export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContex
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
 export const GERROR_STACK_DETAIL_TAG = 'gerror.v1.stack'
 
+const statusBudgetErrors = new WeakSet<RangeError>()
+
+/**
+ * Creates a `RangeError` tagged as a `gerror-protobuf` encode/decode budget
+ * overflow so `toStatus()` `overflow: 'degrade'` only catches library limits.
+ */
+export function statusBudgetError (message: string): RangeError {
+  const err = new RangeError(message)
+  statusBudgetErrors.add(err)
+  return err
+}
+
+/**
+ * Returns `true` only for `RangeError` instances created by `statusBudgetError()`.
+ */
+export function isStatusBudgetError (value: unknown): value is RangeError {
+  return value instanceof RangeError && statusBudgetErrors.has(value)
+}
+
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
@@ -178,10 +197,10 @@ export function jsonToProtoValue (
 ): Value {
   budget.remainingNodes -= 1
   if (budget.remainingNodes < 0) {
-    throw new RangeError('Value cause exceeds maximum node budget')
+    throw statusBudgetError('Value cause exceeds maximum node budget')
   }
   if (depth > maxDepth) {
-    throw new RangeError(`Value cause exceeds maximum depth (${maxDepth})`)
+    throw statusBudgetError(`Value cause exceeds maximum depth (${maxDepth})`)
   }
   if (raw === null) {
     return create(ValueSchema, { kind: { case: 'nullValue', value: NullValue.NULL_VALUE } })

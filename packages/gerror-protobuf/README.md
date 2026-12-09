@@ -22,7 +22,7 @@ import {
 
 const err = new GError('Puppet not ready', {
   code: Code.FailedPrecondition,
-  cause: { attempt: 1 },
+  cause: new Error('Puppet not started'),
 })
 
 // Encode to google.rpc.Status
@@ -32,7 +32,7 @@ const wireBytes = toBinary(StatusSchema, status)
 // Decode back to GError
 const decoded = fromStatus(fromBinary(StatusSchema, wireBytes))
 console.log(decoded.code === Code.FailedPrecondition) // true
-console.log(decoded.cause) // { attempt: 1 }
+console.log(decoded.cause) // Error('Puppet not started')
 ```
 
 ## API

@@ -79,8 +79,12 @@ export class GError extends Error {
    * Creates a new `GError` with native `Error` behavior and optional RPC code,
    * `details`, and `cause`.
    *
+   * Follows native `Error` / `InstallErrorCause` semantics: non-object `options`
+   * (such as `null`) are ignored, and `cause` is forwarded only when `options`
+   * is a non-null object containing `'cause'`.
+   *
    * @throws {TypeError} When `options.code` is `0` (`OK`) or invalid, or when
-   *   `options.details` is malformed.
+   *   `options.details` is malformed or has invalid Base64 `value`.
    */
   constructor(message: string, options?: GErrorOptions) {
     const hasCause = typeof options === 'object' && options !== null && 'cause' in options
@@ -154,7 +158,11 @@ export class GError extends Error {
   }
 
   /**
-   * Alias for `GError.fromData()`.
+   * Alias of `GError.fromData()`, completing the `toJSON()` ↔ `fromJSON()`
+   * pair alongside `toData()` ↔ `fromData()` and `stringify()` ↔ `parse()`.
+   *
+   * @throws {TypeError} When validation fails.
+   * @throws {RangeError} When resource budgets are exceeded.
    */
   static fromJSON(data: unknown, options?: ValidationOptions): GError {
     return GError.fromData(data, options)

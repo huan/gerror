@@ -38,7 +38,7 @@ import { Code, GError } from 'gerror'
 
 const err = new GError('Contact not found', {
   code: Code.NotFound,
-  cause: { contactId: 'c1' },
+  cause: new Error('Database returned 0 rows'),
 })
 
 // Native Error behavior
@@ -46,6 +46,9 @@ console.log(err instanceof Error) // true
 console.log(GError.isGError(err)) // true
 
 // Plain JSON-safe snapshot (diagnostics like name/stack are omitted by default)
+// Three symmetric pairs: toData() <-> fromData(), toJSON() <-> fromJSON(), stringify() <-> parse()
+// Use GError.from(value) to wrap arbitrary thrown values (defaults to Code.Unknown);
+// use GError.fromData(data) / GError.fromJSON(data) / GError.parse(json) to restore snapshots with Code.
 const data = err.toData()
 const restored = GError.parse(JSON.stringify(data))
 ```
@@ -62,7 +65,7 @@ import { fromConnectError, toConnectError } from 'gerror-connect'
 
 const err = new GError('Puppet not ready', {
   code: Code.FailedPrecondition,
-  cause: { attempt: 1 },
+  cause: new Error('Puppet not started'),
 })
 
 // Protobuf Status round trip

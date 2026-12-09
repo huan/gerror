@@ -17,7 +17,7 @@ import { Code, GError } from 'gerror'
 
 const err = new GError('Contact not found', {
   code: Code.NotFound,
-  cause: { contactId: 'c1' },
+  cause: new Error('Database returned 0 rows'),
 })
 
 // Native ECMAScript Error behavior
@@ -36,7 +36,7 @@ const restored = GError.parse(json)
 
 - **Native `Error` inheritance:** `GError extends Error` with unforgeable `#isGError` branding (`GError.isGError()`).
 - **Canonical Google RPC `Code`:** All 16 failure codes (`1..16`, `PascalCase`); `OK` (`0`) is excluded and rejected.
-- **Plain JSON-safe `GErrorData`:** Versioned (`version: 1`) snapshot via `toData()` / `toJSON()`, validated on `GError.fromData()`, `GError.fromJSON()`, and `GError.parse()`.
+- **Plain JSON-safe `GErrorData`:** Versioned (`version: 1`) snapshot via three symmetric pairs: `toData()` ↔ `GError.fromData()`, `toJSON()` ↔ `GError.fromJSON()`, and `GError.stringify()` ↔ `GError.parse()`.
 - **Loss-aware normalization:** `GError.from(value)` safely wraps arbitrary thrown values, `AggregateError`s, and causes without inferring RPC codes from arbitrary `.code` fields.
 - **Security & resource budgets:** Active-path `WeakSet` cycle detection, bounded depth/nodes/UTF-8 bytes, strict RFC 4648 Base64 validation, and prototype-pollution guards.
 - **Zero runtime dependencies:** Uses only standard ECMAScript + `TextEncoder`/`TextDecoder` (no `Buffer`, `process`, or `fs`).

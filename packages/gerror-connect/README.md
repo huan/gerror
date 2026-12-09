@@ -16,7 +16,7 @@ import { fromConnectError, toConnectError } from 'gerror-connect'
 
 const err = new GError('Contact not found', {
   code: Code.NotFound,
-  cause: { contactId: 'c1' },
+  cause: new Error('Database returned 0 rows'),
 })
 
 const connectErr = toConnectError(err)

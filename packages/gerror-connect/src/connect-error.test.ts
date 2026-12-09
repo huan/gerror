@@ -100,6 +100,55 @@ describe('gerror-connect', () => {
     })
     assert.equal(fromConnectError(deniedConnect).info, undefined)
     assert.equal(fromConnectError(deniedConnect).details.length, 0)
+
+    // Replacement exceeding detail/typeUrl/maxBytes limits through toConnectError
+    const liftedConnect = fromConnectError(connectErr)
+    const oversizedVal = Buffer.alloc(16_385, 1).toString('base64')
+    assert.throws(
+      () =>
+        toConnectError(liftedConnect, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Huge',
+            value: oversizedVal,
+          }),
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        toConnectError(liftedConnect, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: `type.googleapis.com/${'a'.repeat(500)}`,
+            value: 'AQ==',
+          }),
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        toConnectError(liftedConnect, {
+          overflow: 'throw',
+          maxBytes: 256,
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Big',
+            value: Buffer.alloc(200, 1).toString('base64'),
+          }),
+        }),
+      RangeError,
+    )
+    const degradedConnect = fromConnectError(
+      toConnectError(liftedConnect, {
+        maxBytes: 256,
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/acme.v1.Big',
+          value: Buffer.alloc(200, 1).toString('base64'),
+        }),
+      }),
+    )
+    assert.equal(degradedConnect.info, undefined)
+    assert.equal(degradedConnect.details.length, 0)
   })
 
   it('handles incoming wire details, local ConnectError causes, and isolates metadata headers', () => {

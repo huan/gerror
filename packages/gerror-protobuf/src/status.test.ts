@@ -950,5 +950,91 @@ describe('gerror-protobuf', () => {
         }),
       SyntaxError,
     )
+
+    // Degraded retry does not reintroduce info removed by detailPolicy
+    const wireHeavyDenied = new GError('wire-heavy-denied', {
+      code: Code.Internal,
+      info: { domain: 'wechaty.dev', reason: 'SECRET_IDENTITY' },
+      cause: Array.from({ length: 1018 }, () => 'a'.repeat(1025)),
+    })
+    const degradedDenied = fromStatus(
+      toStatus(wireHeavyDenied, {
+        maxNodes: 1024,
+        maxBytes: 1_048_576,
+        cause: 'include',
+        detailPolicy: () => undefined,
+      }),
+    )
+    assert.equal(degradedDenied.info, undefined)
+    assert.equal(degradedDenied.details.length, 0)
+
+    // Replacement exceeding DEFAULT_MAX_DETAIL_BYTES, DEFAULT_MAX_TYPE_URL_BYTES, or maxBytes
+    const oversizedDetailValue = Buffer.alloc(16_385, 1).toString('base64')
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Huge',
+            value: oversizedDetailValue,
+          }),
+        }),
+      RangeError,
+    )
+    const degradedOversizedReplace = fromStatus(
+      toStatus(relayedGerr, {
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/acme.v1.Huge',
+          value: oversizedDetailValue,
+        }),
+      }),
+    )
+    assert.equal(degradedOversizedReplace.info, undefined)
+
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: `type.googleapis.com/${'a'.repeat(500)}`,
+            value: 'AQ==',
+          }),
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          overflow: 'throw',
+          maxBytes: 256,
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Big',
+            value: Buffer.alloc(200, 1).toString('base64'),
+          }),
+        }),
+      RangeError,
+    )
+    const degradedOverMaxBytes = fromStatus(
+      toStatus(relayedGerr, {
+        maxBytes: 256,
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/acme.v1.Big',
+          value: Buffer.alloc(200, 1).toString('base64'),
+        }),
+      }),
+    )
+    assert.equal(degradedOverMaxBytes.info, undefined)
+
+    // Nested cause & errors info also respect detailPolicy in toStatus()
+    const nestedInfoErr = new GError('outer', {
+      code: Code.Internal,
+      cause: new GError('inner', { info: { domain: 'd', reason: 'INNER_SECRET' } }),
+      errors: [new GError('member', { info: { domain: 'd', reason: 'MEMBER_SECRET' } })],
+    })
+    const nestedDenied = fromStatus(
+      toStatus(nestedInfoErr, { cause: 'include', detailPolicy: () => undefined }),
+    )
+    assert.equal((nestedDenied.cause as GError).info, undefined)
+    assert.equal((nestedDenied.errors?.[0] as GError | undefined)?.info, undefined)
   })
 })

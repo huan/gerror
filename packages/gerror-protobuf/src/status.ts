@@ -153,12 +153,52 @@ function detailToValidatedAny(detail: ErrorDetail): ReturnType<typeof detailToAn
   return any
 }
 
-function encodeStatusNode(
+function applyDetailPolicyToInfo(
   data: GErrorJSON,
-  depth: number,
-  budget: StatusBudget,
-  detailPolicy?: SerializationOptions['detailPolicy'],
-): Status {
+  detailPolicy: NonNullable<SerializationOptions['detailPolicy']>,
+): GErrorJSON {
+  let info = data.info
+  let details = data.details
+
+  if (info !== undefined) {
+    const errorInfoMsg = create(ErrorInfoSchema, {
+      domain: info.domain,
+      reason: info.reason,
+      ...(info.metadata !== undefined ? { metadata: { ...info.metadata } } : {}),
+    })
+    const packedDetail: ErrorDetail = {
+      typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+      value: bytesToBase64(toBinary(ErrorInfoSchema, errorInfoMsg)),
+    }
+    const policyResult = detailPolicy(packedDetail)
+    info = undefined
+    if (policyResult !== undefined) {
+      details = [...details, policyResult]
+    }
+  }
+
+  const cause =
+    data.cause?.kind === 'error'
+      ? { kind: 'error' as const, error: applyDetailPolicyToInfo(data.cause.error, detailPolicy) }
+      : data.cause
+  const errors =
+    data.errors !== undefined
+      ? data.errors.map((member) => applyDetailPolicyToInfo(member, detailPolicy))
+      : undefined
+
+  return {
+    version: data.version,
+    code: data.code,
+    message: data.message,
+    ...(info !== undefined ? { info } : {}),
+    details,
+    ...(data.diagnostics !== undefined ? { diagnostics: data.diagnostics } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(errors !== undefined ? { errors } : {}),
+  }
+}
+
+function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
   const details = data.details.map((detail) => {
     if (data.info !== undefined && isErrorInfoTypeUrl(detail.typeUrl)) {
       throw new TypeError(
@@ -174,26 +214,7 @@ function encodeStatusNode(
       reason: data.info.reason,
       ...(data.info.metadata !== undefined ? { metadata: { ...data.info.metadata } } : {}),
     })
-    if (detailPolicy !== undefined) {
-      const packedDetail: ErrorDetail = {
-        typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-        value: bytesToBase64(toBinary(ErrorInfoSchema, errorInfoMsg)),
-      }
-      const policyResult = detailPolicy(packedDetail)
-      if (policyResult !== undefined) {
-        if (
-          typeof policyResult !== 'object' ||
-          policyResult === null ||
-          typeof policyResult.typeUrl !== 'string' ||
-          typeof policyResult.value !== 'string'
-        ) {
-          throw new TypeError('detailPolicy must return an ErrorDetail or undefined')
-        }
-        details.push(detailToValidatedAny(policyResult))
-      }
-    } else {
-      details.push(anyPack(ErrorInfoSchema, errorInfoMsg))
-    }
+    details.push(anyPack(ErrorInfoSchema, errorInfoMsg))
   }
 
   if (data.diagnostics?.stack !== undefined) {
@@ -229,7 +250,7 @@ function encodeStatusNode(
     if (data.cause.kind === 'error') {
       ctx.cause = {
         case: 'errorCause',
-        value: encodeStatusNode(data.cause.error, depth + 1, budget, detailPolicy),
+        value: encodeStatusNode(data.cause.error, depth + 1, budget),
       }
     } else if (data.cause.kind === 'value') {
       ctx.cause = {
@@ -248,9 +269,7 @@ function encodeStatusNode(
 
   if (data.errors !== undefined && data.errors.length > 0) {
     hasContext = true
-    ctx.errors = data.errors.map((member) =>
-      encodeStatusNode(member, depth + 1, budget, detailPolicy),
-    )
+    ctx.errors = data.errors.map((member) => encodeStatusNode(member, depth + 1, budget))
   }
 
   if (hasContext) {
@@ -447,18 +466,14 @@ function degradeStatusData(data: GErrorJSON): GErrorJSON {
   }
 }
 
-function encodeStatusWithBudget(
-  data: GErrorJSON,
-  budget: StatusBudget,
-  detailPolicy?: SerializationOptions['detailPolicy'],
-): Status {
+function encodeStatusWithBudget(data: GErrorJSON, budget: StatusBudget): Status {
   if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
     throwStatusBudgetError(
       budget,
       `GErrorJSON exceeds maximum serialized size (${budget.maxBytes} bytes)`,
     )
   }
-  return encodeStatusNode(data, 0, budget, detailPolicy)
+  return encodeStatusNode(data, 0, budget)
 }
 
 /**
@@ -524,10 +539,23 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
       configurable: true,
     })
   }
-  const data = GError.prototype.toJSON.call(gerror, effectiveOptions)
+  let data = GError.prototype.toJSON.call(gerror, effectiveOptions)
+  if (effectiveOptions.detailPolicy !== undefined) {
+    data = applyDetailPolicyToInfo(data, effectiveOptions.detailPolicy)
+  }
   const budget = createStatusBudget(effectiveOptions)
   try {
-    return encodeStatusWithBudget(data, budget, effectiveOptions.detailPolicy)
+    if (effectiveOptions.detailPolicy !== undefined) {
+      try {
+        GError.fromJSON(data, effectiveOptions)
+      } catch (err) {
+        if (err instanceof RangeError) {
+          throwStatusBudgetError(budget, err.message)
+        }
+        throw err
+      }
+    }
+    return encodeStatusWithBudget(data, budget)
   } catch (err) {
     if (
       effectiveOptions.overflow === 'degrade' &&

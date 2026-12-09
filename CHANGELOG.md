@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 - **Connect relay fallback (`#28`, Decision 14):** `toConnectError(error, options)` forwards `onInvalid: 'fallback'` when relaying an existing `ConnectError` under default `overflow: 'degrade'` (preserving upstream code/message with empty details).
 
 ### Changed
+- **Reserved `gerror.v1.stack` `DebugInfo` (`#41`, `#42`):** `toStatus()` / `toConnectError()` reject user `details` containing a `gerror.v1.stack`-tagged `google.rpc.DebugInfo` (like `ErrorContext`), and `fromStatus()` rejects more than one per `Status` with `TypeError`. Ordinary `DebugInfo` entries are unaffected.
 - **Minimalist core & adapter API (`#39`, `#40`):** Optional `message` in `new GError(message?, options?)`; renamed `GErrorData` → `GErrorJSON`; unified `toJSON(options?)` + `GError.fromJSON(jsonOrString)` and removed `toData()`, `fromData()`, `parse()`, `stringify()`, `jsonToStatus()`, and `statusToJSON()` from public exports.
 - **Node.js `>=24` baseline & `es2024` target (`#21`, `#24` Row 15):** Lowered package `engines.node` to `>=24` and pinned `tsconfig.base.json` `"target"` to `"es2024"`.
 - **Default wire `cause` redaction (`#24` Row 16):** `toStatus()` and `toConnectError()` now default `cause` to `'redact'` (emitting `{ kind: 'omitted', reason: 'redacted' }` during serialization without charging redacted causes to wire budgets or reading cause getters), while `toJSON()` keeps `cause: 'include'`.

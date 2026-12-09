@@ -31,7 +31,7 @@ console.log(restored.message) // 'Contact not found'
 - Preserves `ConnectError.rawMessage` (never the `[code]`-prefixed `message`).
 - Maps canonical `Code` (1–16), typed Protobuf details via `gerror-protobuf`, and native `cause`.
 - Never copies `ConnectError.metadata` (`Headers` such as `authorization` or `cookie`) into `GError.details`.
-- Forwards unregistered `Any` details as raw `IncomingDetail` entries (`type` + `value` bytes). Note: ConnectRPC detail entries carry Protobuf type names without custom URL prefixes, so custom `typeUrl` prefixes normalize to `type.googleapis.com/<typeName>` across a Connect hop (use `gerror-protobuf` `toStatus()` if custom `typeUrl` prefixes must be preserved verbatim).
+- Note: ConnectRPC v2 `OutgoingDetail` requires a Protobuf schema; unknown `Any` detail bytes without a registered schema are omitted by `toConnectError()`. Use `gerror-protobuf` `toStatus()` for opaque unknown-detail forwarding.
 
 ## Documentation
 

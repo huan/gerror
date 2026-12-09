@@ -121,10 +121,15 @@ jobs:
             ' "$manifest")
             tag_name="${name}@${version}"
             if npm view "$name@$version" version >/dev/null 2>&1 && ! gh release view "$tag_name" >/dev/null 2>&1; then
+              target="$(npm view "$name@$version" gitHead 2>/dev/null || true)"
+              if [[ -z $target ]]; then
+                echo "::warning::No gitHead recorded on npm for $name@$version, skipping release creation."
+                continue
+              fi
               prerelease_flag=""
               if [[ ${version%%+*} == *-* ]]; then
                 prerelease_flag="--prerelease"
               fi
-              gh release create "$tag_name" --target "$GITHUB_SHA" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release for $tag_name"
+              gh release create "$tag_name" --target "$target" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release for $tag_name"
             fi
           done

@@ -11,6 +11,7 @@ import { assertCode, Code } from './code.ts'
 import type {
   ErrorDetail,
   ErrorDiagnostics,
+  ErrorInfo,
   GErrorJSON,
   GErrorOptions,
   SerializationOptions,
@@ -21,6 +22,7 @@ import { DEFAULT_MAX_NODES, HARD_CAP_MAX_BYTES, validateStandardBase64 } from '.
 import { getGErrorMetadata, markGErrorInstance, setGErrorMetadata } from './metadata.ts'
 import { normalizeAggregateMembers, normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
+import { assertNoErrorInfoConflict, validateErrorInfo } from './validate.ts'
 
 /**
  * Validates and deep-copies an input `details` array into a frozen snapshot
@@ -77,6 +79,11 @@ export class GError extends Error {
   readonly details: readonly ErrorDetail[]
 
   /**
+   * Structured machine-readable error identity (`domain`, `reason`, `metadata`).
+   */
+  readonly info?: ErrorInfo
+
+  /**
    * Creates a new `GError` with native `Error` behavior and optional RPC code,
    * `details`, and `cause`.
    *
@@ -102,8 +109,13 @@ export class GError extends Error {
 
     this.code = options?.code === undefined ? Code.Unknown : assertCode(options.code)
     this.details = copyDetails(options?.details)
+    const normalizedInfo =
+      options?.info !== undefined ? validateErrorInfo(options.info, false, true) : undefined
+    assertNoErrorInfoConflict(normalizedInfo, this.details)
+    this.info = normalizedInfo
     Object.defineProperty(this, 'code', { writable: false, configurable: true })
     Object.defineProperty(this, 'details', { writable: false, configurable: true })
+    Object.defineProperty(this, 'info', { writable: false, configurable: true })
     markGErrorInstance(this)
     if (options?.errors !== undefined) {
       const errors = options.errors as Iterable<unknown>

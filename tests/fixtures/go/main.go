@@ -41,7 +41,7 @@ func emit(path string) error {
 	errInfoAny, err := anypb.New(&errdetails.ErrorInfo{
 		Reason:   "PUPPET_NOT_READY",
 		Domain:   "wechaty.dev",
-		Metadata: map[string]string{"puppetId": "go-1"},
+		Metadata: map[string]string{"puppetId": "go-1", "region": "us-east"},
 	})
 	if err != nil {
 		return err

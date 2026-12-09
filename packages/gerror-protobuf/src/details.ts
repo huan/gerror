@@ -25,11 +25,23 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import type { ErrorDetail, GError, GErrorJSON, JsonValue } from 'gerror'
+import {
+  type ErrorDetail,
+  type ErrorInfo as CoreErrorInfo,
+  GError,
+  type GErrorJSON,
+  type JsonValue,
+} from 'gerror'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
+
+export function isErrorInfoTypeUrl(typeUrl: string): boolean {
+  const slashIdx = typeUrl.lastIndexOf('/')
+  const typeName = slashIdx >= 0 ? typeUrl.slice(slashIdx + 1) : typeUrl
+  return typeName === ErrorInfoSchema.typeName
+}
 export const GERROR_STACK_DETAIL_TAG = 'gerror.v1.stack'
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -153,10 +165,19 @@ export function unpackDetail<Desc extends DescMessage>(
 }
 
 /**
- * Extracts and unpacks the first `google.rpc.ErrorInfo` detail from a `GError`
- * or `GErrorJSON`, returning `undefined` when none is present.
+ * Extracts and unpacks `google.rpc.ErrorInfo` from a `GError` or `GErrorJSON`,
+ * preferring `error.info` when present and falling back to scanning `details`.
+ *
+ * @deprecated Read `err.info` directly (or call `upgradeJSON()` for legacy `GErrorJSON`).
  */
 export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
+  if (error.info !== undefined) {
+    return create(ErrorInfoSchema, {
+      domain: error.info.domain,
+      reason: error.info.reason,
+      ...(error.info.metadata !== undefined ? { metadata: { ...error.info.metadata } } : {}),
+    })
+  }
   for (const detail of error.details) {
     const unpacked = unpackDetail(detail, ErrorInfoSchema)
     if (unpacked !== undefined) {
@@ -164,6 +185,85 @@ export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
     }
   }
   return undefined
+}
+
+/**
+ * Attempts to decode `google.rpc.ErrorInfo` wire bytes into a canonical core
+ * `ErrorInfo` object. Returns `undefined` if decoding fails, unknown protobuf
+ * fields (`$unknown`) are present, or the value violates core `ErrorInfo`
+ * contracts (non-empty `domain`/`reason`, bounded metadata/UTF-8 sizes).
+ */
+export function tryLiftErrorInfoBytes(bytes: Uint8Array): CoreErrorInfo | undefined {
+  let unpacked: ErrorInfo
+  try {
+    unpacked = fromBinary(ErrorInfoSchema, bytes)
+  } catch {
+    return undefined
+  }
+  if (unpacked.$unknown !== undefined && unpacked.$unknown.length > 0) {
+    return undefined
+  }
+  const keys = Object.keys(unpacked.metadata)
+  const candidate: CoreErrorInfo = {
+    domain: unpacked.domain,
+    reason: unpacked.reason,
+    ...(keys.length > 0 ? { metadata: { ...unpacked.metadata } } : {}),
+  }
+  try {
+    return new GError('', { info: candidate }).info
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Recursively upgrades legacy `GErrorJSON` snapshots by lifting a lone
+ * `google.rpc.ErrorInfo` detail into `json.info` when `json.info` is absent
+ * and the detail can be represented faithfully without loss. Leaves nodes with
+ * 0, 2+, or unrepresentable `ErrorInfo` details unchanged.
+ */
+export function upgradeJSON(json: GErrorJSON): GErrorJSON {
+  let info = json.info
+  let details = json.details
+
+  if (info === undefined) {
+    const errorInfoIndices: number[] = []
+    for (let i = 0; i < json.details.length; i += 1) {
+      const entry = json.details[i]
+      if (entry !== undefined && isErrorInfoTypeUrl(entry.typeUrl)) {
+        errorInfoIndices.push(i)
+      }
+    }
+    if (errorInfoIndices.length === 1) {
+      const idx = errorInfoIndices[0]!
+      try {
+        const lifted = tryLiftErrorInfoBytes(base64ToBytes(json.details[idx]!.value))
+        if (lifted !== undefined) {
+          info = lifted
+          details = json.details.filter((_, i) => i !== idx)
+        }
+      } catch {
+        // Keep invalid Base64 or unrepresentable detail untouched
+      }
+    }
+  }
+
+  const cause =
+    json.cause?.kind === 'error'
+      ? { kind: 'error' as const, error: upgradeJSON(json.cause.error) }
+      : json.cause
+  const errors = json.errors !== undefined ? json.errors.map(upgradeJSON) : undefined
+
+  return {
+    version: json.version,
+    code: json.code,
+    message: json.message,
+    ...(info !== undefined ? { info } : {}),
+    details,
+    ...(json.diagnostics !== undefined ? { diagnostics: json.diagnostics } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(errors !== undefined ? { errors } : {}),
+  }
 }
 
 /**

@@ -235,6 +235,7 @@ function fromConnectErrorInternal(
         if (data.errors === undefined && data.diagnostics === undefined) {
           return new GError(gerror.message, {
             code: gerror.code,
+            ...(gerror.info !== undefined ? { info: gerror.info } : {}),
             details: gerror.details,
             cause: localCause,
           })

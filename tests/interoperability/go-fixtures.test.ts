@@ -34,13 +34,18 @@ describe('Go <-> TypeScript google.rpc.Status interoperability', () => {
 
     assert.equal(gerr.code, Code.FailedPrecondition)
     assert.equal(gerr.message, 'go puppet not ready')
-    assert.equal(gerr.details.length, 3)
-    assert.equal(gerr.details[2]?.typeUrl, 'type.googleapis.com/acme.v1.GoOpaque')
+    assert.deepEqual(gerr.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'go-1', region: 'us-east' },
+    })
+    assert.equal(gerr.details.length, 2)
+    assert.equal(gerr.details[1]?.typeUrl, 'type.googleapis.com/acme.v1.GoOpaque')
 
     // Re-encode in TypeScript and verify unknown Any bytes survived untouched
     const reEncoded = toBinary(StatusSchema, toStatus(gerr))
     const reDecoded = fromBinary(StatusSchema, reEncoded)
-    assert.deepEqual(reDecoded.details[2]?.value, new Uint8Array([0xde, 0xad, 0xbe, 0xef]))
+    assert.deepEqual(reDecoded.details[1]?.value, new Uint8Array([0xde, 0xad, 0xbe, 0xef]))
   })
 
   it('emits TypeScript Status (including ErrorContext, ErrorInfo, and opaque Any) readable by Go', (t) => {

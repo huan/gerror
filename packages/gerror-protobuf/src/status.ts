@@ -7,13 +7,14 @@
  * third-party `DebugInfo` entries.
  */
 
-import { create } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { anyPack, anyUnpack } from '@bufbuild/protobuf/wkt'
 import {
   Code,
   type ErrorCause,
   type ErrorDetail,
   type ErrorDiagnostics,
+  type ErrorInfo as CoreErrorInfo,
   GError,
   type GErrorJSON,
   type SerializationOptions,
@@ -36,12 +37,16 @@ import {
 
 import {
   anyToDetail,
+  base64ToBytes,
+  bytesToBase64,
   DEBUG_INFO_TYPE_URL,
   detailToAny,
   ERROR_CONTEXT_TYPE_URL,
   GERROR_STACK_DETAIL_TAG,
+  isErrorInfoTypeUrl,
   jsonToProtoValue,
   protoValueToJson,
+  tryLiftErrorInfoBytes,
 } from './details.ts'
 import {
   type ErrorContext,
@@ -49,7 +54,7 @@ import {
   OmittedCause_Reason,
   OmittedCauseSchema,
 } from './generated/gerror/v1/error_context_pb.ts'
-import { DebugInfoSchema } from './generated/google/rpc/error_details_pb.ts'
+import { DebugInfoSchema, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 import { type Status, StatusSchema } from './generated/google/rpc/status_pb.ts'
 
 const MAX_CONTEXT_WIRE_BYTES = HARD_CAP_MAX_BYTES
@@ -134,22 +139,104 @@ function isCanonicalCode(value: number): value is Code {
   return Number.isInteger(value) && value >= 1 && value <= 16
 }
 
-function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
-  const details = data.details.map((detail) => {
-    if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
-      throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
+function detailToValidatedAny(detail: ErrorDetail): ReturnType<typeof detailToAny> {
+  if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
+    throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
+  }
+  const any = detailToAny(detail)
+  if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
+    const unpacked = anyUnpack(any, DebugInfoSchema)
+    if (unpacked?.detail === GERROR_STACK_DETAIL_TAG) {
+      throw new TypeError('GErrorJSON.details must not manually include gerror.v1.stack DebugInfo')
     }
-    const any = detailToAny(detail)
-    if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
-      const unpacked = anyUnpack(any, DebugInfoSchema)
-      if (unpacked?.detail === GERROR_STACK_DETAIL_TAG) {
-        throw new TypeError(
-          'GErrorJSON.details must not manually include gerror.v1.stack DebugInfo',
-        )
+  }
+  return any
+}
+
+function applyDetailPolicyToInfo(
+  data: GErrorJSON,
+  detailPolicy: NonNullable<SerializationOptions['detailPolicy']>,
+): GErrorJSON {
+  let info = data.info
+  let details = data.details
+
+  if (info !== undefined) {
+    const errorInfoMsg = create(ErrorInfoSchema, {
+      domain: info.domain,
+      reason: info.reason,
+      ...(info.metadata !== undefined ? { metadata: { ...info.metadata } } : {}),
+    })
+    const packedDetail: ErrorDetail = {
+      typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+      value: bytesToBase64(toBinary(ErrorInfoSchema, errorInfoMsg)),
+    }
+    const policyResult = detailPolicy(packedDetail)
+    info = undefined
+    if (policyResult !== undefined) {
+      if (
+        typeof policyResult === 'object' &&
+        policyResult !== null &&
+        typeof policyResult.typeUrl === 'string' &&
+        typeof policyResult.value === 'string' &&
+        utf8Bytes(policyResult.typeUrl) <= MAX_TYPE_URL_BYTES &&
+        isErrorInfoTypeUrl(policyResult.typeUrl)
+      ) {
+        let lifted: CoreErrorInfo | undefined
+        try {
+          lifted = tryLiftErrorInfoBytes(base64ToBytes(policyResult.value))
+        } catch {
+          lifted = undefined
+        }
+        if (lifted !== undefined) {
+          info = lifted
+        } else {
+          details = [...details, policyResult]
+        }
+      } else {
+        details = [...details, policyResult]
       }
     }
-    return any
+  }
+
+  const cause =
+    data.cause?.kind === 'error'
+      ? { kind: 'error' as const, error: applyDetailPolicyToInfo(data.cause.error, detailPolicy) }
+      : data.cause
+  const errors =
+    data.errors !== undefined
+      ? data.errors.map((member) => applyDetailPolicyToInfo(member, detailPolicy))
+      : undefined
+
+  return {
+    version: data.version,
+    code: data.code,
+    message: data.message,
+    ...(info !== undefined ? { info } : {}),
+    details,
+    ...(data.diagnostics !== undefined ? { diagnostics: data.diagnostics } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(errors !== undefined ? { errors } : {}),
+  }
+}
+
+function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
+  const details = data.details.map((detail) => {
+    if (data.info !== undefined && isErrorInfoTypeUrl(detail.typeUrl)) {
+      throw new TypeError(
+        'Cannot specify both GError.info and a google.rpc.ErrorInfo entry in details',
+      )
+    }
+    return detailToValidatedAny(detail)
   })
+
+  if (data.info !== undefined) {
+    const errorInfoMsg = create(ErrorInfoSchema, {
+      domain: data.info.domain,
+      reason: data.info.reason,
+      ...(data.info.metadata !== undefined ? { metadata: { ...data.info.metadata } } : {}),
+    })
+    details.push(anyPack(ErrorInfoSchema, errorInfoMsg))
+  }
 
   if (data.diagnostics?.stack !== undefined) {
     const debugInfo = create(DebugInfoSchema, {
@@ -236,7 +323,7 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
   if (utf8Bytes(status.message) > MAX_MESSAGE_BYTES) {
     throw new RangeError(`google.rpc.Status.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
   }
-  if (status.details.length > MAX_DETAILS + 2) {
+  if (status.details.length > MAX_DETAILS + 3) {
     throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
   }
 
@@ -293,9 +380,29 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
       throw new RangeError(`Any.value exceeds ${MAX_DETAIL_BYTES} bytes`)
     }
     details.push(anyToDetail(any))
-    if (details.length > MAX_DETAILS) {
+    if (details.length > MAX_DETAILS + 1) {
       throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
     }
+  }
+
+  let info: CoreErrorInfo | undefined
+  const errorInfoIndices: number[] = []
+  for (let i = 0; i < details.length; i += 1) {
+    const entry = details[i]
+    if (entry !== undefined && isErrorInfoTypeUrl(entry.typeUrl)) {
+      errorInfoIndices.push(i)
+    }
+  }
+  if (errorInfoIndices.length === 1) {
+    const idx = errorInfoIndices[0]!
+    const lifted = tryLiftErrorInfoBytes(base64ToBytes(details[idx]!.value))
+    if (lifted !== undefined) {
+      info = lifted
+      details.splice(idx, 1)
+    }
+  }
+  if (details.length > MAX_DETAILS) {
+    throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
   }
 
   let name: string | undefined
@@ -351,6 +458,7 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     version: 1,
     code,
     message: status.message,
+    ...(info !== undefined ? { info } : {}),
     details,
     ...(diagnostics !== undefined ? { diagnostics } : {}),
     ...(cause !== undefined ? { cause } : {}),
@@ -373,6 +481,7 @@ function degradeStatusData(data: GErrorJSON): GErrorJSON {
     version: 1,
     code: data.code,
     message: data.message,
+    ...(data.info !== undefined ? { info: data.info } : {}),
     details: [],
     ...(cause !== undefined ? { cause } : {}),
   }
@@ -451,9 +560,22 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
       configurable: true,
     })
   }
-  const data = GError.prototype.toJSON.call(gerror, effectiveOptions)
+  let data = GError.prototype.toJSON.call(gerror, effectiveOptions)
+  if (effectiveOptions.detailPolicy !== undefined) {
+    data = applyDetailPolicyToInfo(data, effectiveOptions.detailPolicy)
+  }
   const budget = createStatusBudget(effectiveOptions)
   try {
+    if (effectiveOptions.detailPolicy !== undefined) {
+      try {
+        GError.fromJSON(data, effectiveOptions)
+      } catch (err) {
+        if (err instanceof RangeError) {
+          throwStatusBudgetError(budget, err.message)
+        }
+        throw err
+      }
+    }
     return encodeStatusWithBudget(data, budget)
   } catch (err) {
     if (

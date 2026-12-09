@@ -58,9 +58,97 @@ describe('gerror-connect', () => {
     assert.equal(GError.isGError(restored), true)
     assert.equal(restored.code, Code.FailedPrecondition)
     assert.equal(restored.message, 'puppet not ready')
-    assert.equal(restored.details.length, 1)
+    assert.deepEqual(restored.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(restored.details.length, 0)
     assert.equal(GError.isGError(restored.cause), true)
     assert.equal((restored.cause as GError).code, Code.DeadlineExceeded)
+
+    // 17-entry metadata identity round-trips cleanly across ConnectError
+    const seventeenMeta: Record<string, string> = {}
+    for (let i = 0; i < 17; i += 1) {
+      seventeenMeta[`k${i}`] = 'v'.repeat(500)
+    }
+    const seventeenErr = new GError('seventeen', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'SEVENTEEN_ENTRIES', metadata: seventeenMeta },
+    })
+    const seventeenRestored = fromConnectError(toConnectError(seventeenErr))
+    assert.deepEqual(seventeenRestored.info, seventeenErr.info)
+
+    // ConnectError with local native cause preserves lifted info
+    const localCauseErr = toConnectError(
+      new GError('local-cause-info', {
+        code: Code.FailedPrecondition,
+        info: { domain: 'wechaty.dev', reason: 'LOCAL_CAUSE_INFO' },
+      }),
+    )
+    localCauseErr.cause = new Error('local socket closed')
+    const restoredLocalCause = fromConnectError(localCauseErr)
+    assert.deepEqual(restoredLocalCause.info, {
+      domain: 'wechaty.dev',
+      reason: 'LOCAL_CAUSE_INFO',
+    })
+    assert.equal((restoredLocalCause.cause as Error).message, 'local socket closed')
+
+    // Relaying through Connect with a deny detailPolicy removes lifted ErrorInfo
+    const deniedConnect = toConnectError(fromConnectError(connectErr), {
+      detailPolicy: () => undefined,
+    })
+    assert.equal(fromConnectError(deniedConnect).info, undefined)
+    assert.equal(fromConnectError(deniedConnect).details.length, 0)
+
+    // Replacement exceeding detail/typeUrl/maxBytes limits through toConnectError
+    const liftedConnect = fromConnectError(connectErr)
+    const oversizedVal = Buffer.alloc(16_385, 1).toString('base64')
+    assert.throws(
+      () =>
+        toConnectError(liftedConnect, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Huge',
+            value: oversizedVal,
+          }),
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        toConnectError(liftedConnect, {
+          overflow: 'throw',
+          detailPolicy: () => ({
+            typeUrl: `type.googleapis.com/${'a'.repeat(500)}`,
+            value: 'AQ==',
+          }),
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        toConnectError(liftedConnect, {
+          overflow: 'throw',
+          maxBytes: 256,
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/acme.v1.Big',
+            value: Buffer.alloc(200, 1).toString('base64'),
+          }),
+        }),
+      RangeError,
+    )
+    const degradedConnect = fromConnectError(
+      toConnectError(liftedConnect, {
+        maxBytes: 256,
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/acme.v1.Big',
+          value: Buffer.alloc(200, 1).toString('base64'),
+        }),
+      }),
+    )
+    assert.equal(degradedConnect.info, undefined)
+    assert.equal(degradedConnect.details.length, 0)
   })
 
   it('handles incoming wire details, local ConnectError causes, and isolates metadata headers', () => {
@@ -312,13 +400,13 @@ describe('gerror-connect', () => {
       (err: unknown) => {
         const gerr = fromConnectError(err as ConnectError)
         assert.equal(gerr.code, Code.Unavailable)
+        assert.deepEqual(gerr.info, {
+          domain: 'wechaty.dev',
+          reason: 'RATE_LIMITED',
+        })
         assert.deepEqual(
           gerr.details.map((d) => d.typeUrl),
-          [
-            'type.googleapis.com/acme.CustomFirst',
-            `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-            'type.googleapis.com/acme.CustomLast',
-          ],
+          ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
         )
         return true
       },
@@ -379,13 +467,10 @@ describe('gerror-connect', () => {
         (err: unknown) => {
           const gerr = fromConnectError(err as ConnectError)
           assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
+          assert.deepEqual(gerr.info, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' })
           assert.deepEqual(
             gerr.details.map((d) => d.typeUrl),
-            [
-              'type.googleapis.com/acme.CustomFirst',
-              `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-              'type.googleapis.com/acme.CustomLast',
-            ],
+            ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
             `${proto.name} detail order`,
           )
           return true

@@ -102,4 +102,76 @@ describe('GError.from()', () => {
     )
     assert.equal(GError.from(throwingProtoProxy).code, Code.Unknown)
   })
+
+  it('maps native AbortError and TimeoutError to Cancelled and DeadlineExceeded', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const fromAbortSignal = GError.from(controller.signal.reason)
+    assert.equal(fromAbortSignal.code, Code.Cancelled)
+    assert.equal(fromAbortSignal.cause, controller.signal.reason)
+    assert.equal(fromAbortSignal.diagnostics, undefined)
+
+    const timeoutSignal = AbortSignal.timeout(1)
+    await new Promise<void>((resolve) => {
+      timeoutSignal.addEventListener('abort', () => resolve(), { once: true })
+    })
+    const fromTimeoutSignal = GError.from(timeoutSignal.reason)
+    assert.equal(fromTimeoutSignal.code, Code.DeadlineExceeded)
+    assert.equal(fromTimeoutSignal.cause, timeoutSignal.reason)
+
+    // Real Node timers/promises AbortError (not instanceof DOMException)
+    if (typeof process !== 'undefined' && process.versions?.node) {
+      const { setTimeout: delay } = await import('node:timers/promises')
+      const c = new AbortController()
+      c.abort()
+      await assert.rejects(
+        () => delay(50, undefined, { signal: c.signal }),
+        (err: unknown) => {
+          const g = GError.from(err)
+          assert.equal(g.code, Code.Cancelled)
+          assert.equal(g.cause, err)
+          return true
+        },
+      )
+
+      const vm = await import('node:vm')
+      const foreignAbort = vm.runInNewContext(
+        'Object.assign(new Error("vm abort"), { name: "AbortError" })',
+      )
+      const normalizedForeignAbort = GError.from(foreignAbort)
+      assert.equal(normalizedForeignAbort.code, Code.Cancelled)
+      const serializedForeignAbort = normalizedForeignAbort.toJSON({ diagnostics: 'include' })
+      assert.equal(serializedForeignAbort.cause?.kind, 'error')
+      if (serializedForeignAbort.cause?.kind === 'error') {
+        assert.equal(serializedForeignAbort.cause.error.diagnostics?.name, 'AbortError')
+      }
+      const foreignTimeout = vm.runInNewContext(
+        'Object.assign(new Error("vm timeout"), { name: "TimeoutError" })',
+      )
+      assert.equal(GError.from(foreignTimeout).code, Code.DeadlineExceeded)
+    }
+
+    // AggregateError uses intrinsic array iteration so custom [Symbol.iterator] on .errors cannot substitute members
+    const customArr = [new Error('actual')]
+    Object.defineProperty(customArr, Symbol.iterator, {
+      value: function* () {
+        yield new Error('substitute')
+      },
+    })
+    const aggWithCustomIter = new AggregateError([], 'agg')
+    Object.defineProperty(aggWithCustomIter, 'errors', { value: customArr })
+    assert.equal(GError.from(aggWithCustomIter).errors?.[0]?.message, 'actual')
+
+    // Other DOMException names stay Unknown
+    assert.equal(GError.from(new DOMException('missing', 'NotFoundError')).code, Code.Unknown)
+
+    // Object.create(Error.prototype) and Proxy(Error) are not Error.isError and take object path
+    const protoOnly = Object.assign(Object.create(Error.prototype), {
+      name: 'AbortError',
+      message: 'proto',
+    })
+    assert.equal(GError.from(protoOnly).code, Code.Unknown)
+    const proxied = new Proxy(new DOMException('p', 'AbortError'), {})
+    assert.equal(GError.from(proxied).code, Code.Unknown)
+  })
 })

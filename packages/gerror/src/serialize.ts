@@ -30,6 +30,7 @@ import {
   validateStandardBase64,
 } from './limits.ts'
 import { getGErrorMetadata, isBrandedGError } from './metadata.ts'
+import { isNativeError } from './normalize.ts'
 
 interface SerializeContext {
   readonly policy: ResolvedSerializationPolicy
@@ -158,7 +159,7 @@ function serializeCause(rawCause: unknown, depth: number, ctx: SerializeContext)
     if (ctx.activePath.has(rawCause)) {
       return { kind: 'omitted', reason: 'cycle' }
     }
-    if (rawCause instanceof Error) {
+    if (isNativeError(rawCause)) {
       return {
         kind: 'error',
         error: serializeErrorNode(rawCause, depth, ctx),
@@ -306,7 +307,7 @@ function serializeErrorNode(
         if (typeof member === 'object' && member !== null && ctx.activePath.has(member)) {
           throwBudgetError(ctx, 'Cyclic reference inside AggregateError.errors')
         }
-        if (member instanceof Error) {
+        if (isNativeError(member)) {
           errors.push(serializeErrorNode(member, depth + 1, ctx))
         } else {
           const fallbackMsg = typeof member === 'string' ? member : 'Unknown error'

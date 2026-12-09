@@ -136,9 +136,55 @@ function extractDiagnostics(target: object): ErrorDiagnostics | undefined {
  *   produce bounded `Unknown` `GError` instances.
  * - Cyclic references in `cause` chains are bounded with `activePath` tracking.
  */
-function isNativeError(value: unknown): value is Error {
+/**
+ * Normalizes up to `DEFAULT_MAX_ERRORS + 1` members from an iterable under a
+ * shared node budget, stopping early (and closing iterators via `break`) and
+ * marking primitive members with empty origin diagnostics (`{}`).
+ */
+export function normalizeAggregateMembers<T extends Error>(
+  iterable: Iterable<unknown>,
+  isGError: (candidate: unknown) => candidate is T,
+  createGError: GErrorConstructorFn<T>,
+  activePath: WeakSet<object> = new WeakSet(),
+  depth = 0,
+  budget: { remainingNodes: number } = { remainingNodes: DEFAULT_MAX_NODES },
+): T[] | undefined {
+  const aggregateErrors: T[] = []
+  const maxMembers = DEFAULT_MAX_ERRORS + 1
+  for (const member of iterable) {
+    if (budget.remainingNodes <= 0) {
+      break
+    }
+    if (typeof member === 'object' && member !== null && activePath.has(member)) {
+      const cyclicMember = createGError('Unknown error (cyclic cause)', {
+        code: Code.Unknown,
+      })
+      setGErrorMetadata(cyclicMember, { diagnostics: {} })
+      aggregateErrors.push(cyclicMember)
+    } else {
+      const normalizedMember = normalizeToGError(
+        member,
+        isGError,
+        createGError,
+        activePath,
+        depth + 1,
+        budget,
+      )
+      if (typeof member !== 'object' || member === null) {
+        setGErrorMetadata(normalizedMember, { diagnostics: {} })
+      }
+      aggregateErrors.push(normalizedMember)
+    }
+    if (aggregateErrors.length >= maxMembers || budget.remainingNodes <= 0) {
+      break
+    }
+  }
+  return aggregateErrors.length > 0 ? aggregateErrors : undefined
+}
+
+export function isNativeError(value: unknown): value is Error {
   try {
-    return value instanceof Error
+    return typeof Error.isError === 'function' ? Error.isError(value) : value instanceof Error
   } catch {
     return false
   }
@@ -199,7 +245,16 @@ export function normalizeToGError<T extends Error>(
     }
 
     if (isNativeError(value) && !isAggregateErrorInstance(value)) {
-      return createGError(message, { code: Code.Unknown, cause: value })
+      const nameProp = safeReadProperty(value, 'name')
+      let code: Code = Code.Unknown
+      if (nameProp.present) {
+        if (nameProp.value === 'AbortError') {
+          code = Code.Cancelled
+        } else if (nameProp.value === 'TimeoutError') {
+          code = Code.DeadlineExceeded
+        }
+      }
+      return createGError(message, { code, cause: value })
     }
 
     const diagnostics = extractDiagnostics(value)
@@ -227,34 +282,14 @@ export function normalizeToGError<T extends Error>(
     if (isAggregateErrorInstance(value)) {
       const errorsProp = safeReadProperty(value, 'errors')
       if (errorsProp.present && Array.isArray(errorsProp.value) && errorsProp.value.length > 0) {
-        aggregateErrors = []
-        const limit = Math.min(errorsProp.value.length, DEFAULT_MAX_ERRORS + 1)
-        for (let i = 0; i < limit; i += 1) {
-          if (budget.remainingNodes <= 0) {
-            break
-          }
-          const member = errorsProp.value[i]
-          if (typeof member === 'object' && member !== null && activePath.has(member)) {
-            const cyclicMember = createGError('Unknown error (cyclic cause)', {
-              code: Code.Unknown,
-            })
-            setGErrorMetadata(cyclicMember, { diagnostics: {} })
-            aggregateErrors.push(cyclicMember)
-          } else {
-            const normalizedMember = normalizeToGError(
-              member,
-              isGError,
-              createGError,
-              activePath,
-              depth + 1,
-              budget,
-            )
-            if (typeof member !== 'object' || member === null) {
-              setGErrorMetadata(normalizedMember, { diagnostics: {} })
-            }
-            aggregateErrors.push(normalizedMember)
-          }
-        }
+        aggregateErrors = normalizeAggregateMembers(
+          Array.prototype.values.call(errorsProp.value),
+          isGError,
+          createGError,
+          activePath,
+          depth,
+          budget,
+        )
       }
     }
 

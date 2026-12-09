@@ -179,4 +179,83 @@ describe('GError', () => {
       ;(superSub as { code: Code }).code = Code.Internal
     }, TypeError)
   })
+
+  it('constructs aggregate errors via options.errors, omits empty, and rejects non-iterables', () => {
+    const agg = new GError('cleanup failed', {
+      code: Code.Internal,
+      errors: new Set([new Error('a'), new GError('b', { code: Code.NotFound }), 'raw']),
+    })
+    assert.equal(agg.code, Code.Internal)
+    assert.equal(agg.errors?.length, 3)
+    assert.equal((agg.errors?.[1] as GError | undefined)?.code, Code.NotFound)
+    assert.equal(agg.errors?.[2]?.message, 'raw')
+    const json = agg.toJSON()
+    assert.equal(json.code, Code.Internal)
+    assert.equal(json.errors?.length, 3)
+
+    const emptyAgg = new GError('empty', { code: Code.Internal, errors: [] })
+    assert.equal(emptyAgg.errors, undefined)
+    assert.equal(emptyAgg.toJSON().errors, undefined)
+
+    // String iterable matches Iterable<unknown> / AggregateError
+    const strAgg = new GError('str', { code: Code.Internal, errors: 'ab' })
+    assert.deepEqual(
+      strAgg.errors?.map((e) => e.message),
+      ['a', 'b'],
+    )
+
+    // Primitive members do not get a fabricated local stack under diagnostics: 'include'
+    const jsonWithDiag = agg.toJSON({ diagnostics: 'include' })
+    assert.equal(jsonWithDiag.errors?.[2]?.diagnostics, undefined)
+
+    // Lazy generator stops at DEFAULT_MAX_ERRORS + 1 (33) and closes cleanly via return()
+    let pulls = 0
+    let closed = false
+    function* millionErrors() {
+      try {
+        for (let i = 0; i < 1_000_000; i += 1) {
+          pulls += 1
+          yield new Error(`e-${i}`)
+        }
+      } finally {
+        closed = true
+      }
+    }
+    const boundedAgg = new GError('bounded', { code: Code.Internal, errors: millionErrors() })
+    assert.equal(boundedAgg.errors?.length, 33)
+    assert.equal(pulls, 33)
+    assert.equal(closed, true)
+
+    // Throwing iterator surfaces its own error
+    function* throwingIter() {
+      yield new Error('first')
+      throw new RangeError('iter boom')
+    }
+    assert.throws(() => new GError('bad iter', { errors: throwingIter() }), /iter boom/)
+
+    // Root node is charged against the shared budget (parity with from(AggregateError): [32, 32, 32, 27])
+    const makeGroup = () =>
+      new AggregateError(
+        Array.from({ length: 32 }, (_, i) => new Error(`leaf-${i}`)),
+        'group',
+      )
+    const ctorFourGroups = new GError('four', {
+      code: Code.Internal,
+      errors: [makeGroup(), makeGroup(), makeGroup(), makeGroup()],
+    })
+    const fromFourGroups = GError.from(
+      new AggregateError([makeGroup(), makeGroup(), makeGroup(), makeGroup()], 'four'),
+    )
+    assert.deepEqual(
+      ctorFourGroups.errors?.map((g) => (g as GError).errors?.length),
+      [32, 32, 32, 27],
+    )
+    assert.deepEqual(
+      ctorFourGroups.errors?.map((g) => (g as GError).errors?.length),
+      fromFourGroups.errors?.map((g) => (g as GError).errors?.length),
+    )
+
+    assert.throws(() => new GError('bad', { errors: 123 as never }), TypeError)
+    assert.throws(() => new GError('bad', { errors: null as never }), TypeError)
+  })
 })

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Constructor `options.errors` (`#48`):** `new GError(message?, { code, errors })` now accepts `errors?: Iterable<unknown>`, normalizing members under the same bounded aggregate rules as `GError.from(new AggregateError(...))` (omitting empty `errors: []`).
+- **Standard `AbortError` & `TimeoutError` mapping (`#47`):** `GError.from()` now maps native `Error.isError` instances named `'AbortError'` to `Code.Cancelled` and `'TimeoutError'` to `Code.DeadlineExceeded` (covering `DOMException`, Node `timers/promises` / `events.once` aborts, and cross-realm errors while keeping the original error as `cause` with no `originalCode`, and preserving cross-realm `Error` causes in `toJSON()`). `Object.create(Error.prototype)` and `Proxy`-wrapped errors take the generic object path, and cross-realm `AggregateError`s remain on the plain-error path.
+
 ## [2.1.0] - 2026-12-09
 
 ### Added

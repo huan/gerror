@@ -138,7 +138,7 @@ function extractDiagnostics(target: object): ErrorDiagnostics | undefined {
  */
 function isNativeError(value: unknown): value is Error {
   try {
-    return value instanceof Error
+    return typeof Error.isError === 'function' ? Error.isError(value) : value instanceof Error
   } catch {
     return false
   }
@@ -199,7 +199,16 @@ export function normalizeToGError<T extends Error>(
     }
 
     if (isNativeError(value) && !isAggregateErrorInstance(value)) {
-      return createGError(message, { code: Code.Unknown, cause: value })
+      const nameProp = safeReadProperty(value, 'name')
+      let code: Code = Code.Unknown
+      if (nameProp.present) {
+        if (nameProp.value === 'AbortError') {
+          code = Code.Cancelled
+        } else if (nameProp.value === 'TimeoutError') {
+          code = Code.DeadlineExceeded
+        }
+      }
+      return createGError(message, { code, cause: value })
     }
 
     const diagnostics = extractDiagnostics(value)

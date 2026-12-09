@@ -72,6 +72,7 @@ export interface GErrorJSON {
 export interface GErrorOptions extends ErrorOptions {
   readonly code?: Code
   readonly details?: readonly ErrorDetail[]
+  readonly errors?: Iterable<unknown>
 }
 
 /**

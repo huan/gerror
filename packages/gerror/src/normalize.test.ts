@@ -102,4 +102,29 @@ describe('GError.from()', () => {
     )
     assert.equal(GError.from(throwingProtoProxy).code, Code.Unknown)
   })
+
+  it('maps native AbortError and TimeoutError to Cancelled and DeadlineExceeded', () => {
+    const domAbort = new DOMException('aborted', 'AbortError')
+    const fromDomAbort = GError.from(domAbort)
+    assert.equal(fromDomAbort.code, Code.Cancelled)
+    assert.equal(fromDomAbort.cause, domAbort)
+    assert.equal(fromDomAbort.diagnostics, undefined)
+
+    const domTimeout = new DOMException('timed out', 'TimeoutError')
+    const fromDomTimeout = GError.from(domTimeout)
+    assert.equal(fromDomTimeout.code, Code.DeadlineExceeded)
+    assert.equal(fromDomTimeout.cause, domTimeout)
+    assert.equal(fromDomTimeout.diagnostics, undefined)
+
+    const nodeAbort = Object.assign(new Error('The operation was aborted'), {
+      name: 'AbortError',
+      code: 'ABORT_ERR',
+    })
+    const fromNodeAbort = GError.from(nodeAbort)
+    assert.equal(fromNodeAbort.code, Code.Cancelled)
+    assert.equal(fromNodeAbort.cause, nodeAbort)
+
+    // Plain object spoofing name: 'AbortError' is not a native Error and stays Unknown
+    assert.equal(GError.from({ name: 'AbortError', message: 'fake' }).code, Code.Unknown)
+  })
 })

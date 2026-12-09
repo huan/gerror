@@ -179,4 +179,25 @@ describe('GError', () => {
       ;(superSub as { code: Code }).code = Code.Internal
     }, TypeError)
   })
+
+  it('constructs aggregate errors via options.errors, omits empty, and rejects non-iterables', () => {
+    const agg = new GError('cleanup failed', {
+      code: Code.Internal,
+      errors: new Set([new Error('a'), new GError('b', { code: Code.NotFound }), 'raw']),
+    })
+    assert.equal(agg.code, Code.Internal)
+    assert.equal(agg.errors?.length, 3)
+    assert.equal((agg.errors?.[1] as GError | undefined)?.code, Code.NotFound)
+    assert.equal(agg.errors?.[2]?.message, 'raw')
+    const json = agg.toJSON()
+    assert.equal(json.code, Code.Internal)
+    assert.equal(json.errors?.length, 3)
+
+    const emptyAgg = new GError('empty', { code: Code.Internal, errors: [] })
+    assert.equal(emptyAgg.errors, undefined)
+    assert.equal(emptyAgg.toJSON().errors, undefined)
+
+    assert.throws(() => new GError('bad', { errors: 123 as never }), TypeError)
+    assert.throws(() => new GError('bad', { errors: null as never }), TypeError)
+  })
 })

@@ -41,6 +41,10 @@ const restored = GError.parse(json)
 - **Security & resource budgets:** Active-path `WeakSet` cycle detection, bounded depth/nodes/UTF-8 bytes, strict RFC 4648 Base64 validation, and prototype-pollution guards.
 - **Zero runtime dependencies:** Uses only standard ECMAScript + `TextEncoder`/`TextDecoder` (no `Buffer`, `process`, or `fs`).
 
+## Subpath Exports
+
+- **`gerror/limits`** (semver-covered): Exports the 12 default resource budget constants (`DEFAULT_MAX_DEPTH`, `DEFAULT_MAX_NODES`, `DEFAULT_MAX_BYTES`, `DEFAULT_MAX_MESSAGE_BYTES`, `DEFAULT_MAX_STACK_BYTES`, `DEFAULT_MAX_DETAILS`, `DEFAULT_MAX_DETAIL_BYTES`, `DEFAULT_MAX_TYPE_URL_BYTES`, `DEFAULT_MAX_ERRORS`) and hard caps (`HARD_CAP_MAX_DEPTH`, `HARD_CAP_MAX_NODES`, `HARD_CAP_MAX_BYTES`) without expanding `Object.keys(import('gerror'))`.
+
 ## Ecosystem
 
 - [`gerror-protobuf`](https://www.npmjs.com/package/gerror-protobuf) — Bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` adapter.

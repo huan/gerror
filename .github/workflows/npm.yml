@@ -165,7 +165,7 @@ jobs:
               continue
             fi
 
-            tarball="dist-tarballs/${pkg}-${version}.tgz"
+            tarball="./dist-tarballs/${pkg}-${version}.tgz"
             if [[ ! -f $tarball ]]; then
               echo "::error::Missing tested tarball $tarball"
               exit 1

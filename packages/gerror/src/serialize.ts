@@ -16,7 +16,6 @@ import type {
   SerializationOptions,
 } from './data.ts'
 import {
-  budgetRangeError,
   DEFAULT_MAX_DETAIL_BYTES,
   DEFAULT_MAX_DETAILS,
   DEFAULT_MAX_ERRORS,
@@ -24,7 +23,6 @@ import {
   DEFAULT_MAX_STACK_BYTES,
   DEFAULT_MAX_TYPE_URL_BYTES,
   fitDegradedMessage,
-  isBudgetRangeError,
   type ResolvedSerializationPolicy,
   resolveSerializationPolicy,
   truncateUtf8,
@@ -37,6 +35,13 @@ interface SerializeContext {
   readonly policy: ResolvedSerializationPolicy
   readonly activePath: WeakSet<object>
   remainingNodes: number
+  budgetError?: RangeError
+}
+
+function throwBudgetError (ctx: SerializeContext, message: string): never {
+  const err = new RangeError(message)
+  ctx.budgetError = err
+  throw err
 }
 
 function isPlainObject (value: object): boolean {
@@ -46,13 +51,13 @@ function isPlainObject (value: object): boolean {
 
 function serializeDetail (
   detail: ErrorDetail,
-  policy: ResolvedSerializationPolicy,
+  ctx: SerializeContext,
 ): ErrorDetail | undefined {
   const detached: ErrorDetail = {
     typeUrl: detail.typeUrl,
     value: detail.value,
   }
-  const filtered = policy.detailPolicy ? policy.detailPolicy(detached) : detached
+  const filtered = ctx.policy.detailPolicy ? ctx.policy.detailPolicy(detached) : detached
   if (filtered === undefined) {
     return undefined
   }
@@ -65,11 +70,11 @@ function serializeDetail (
     throw new TypeError('detailPolicy must return an ErrorDetail or undefined')
   }
   if (utf8ByteLength(filtered.typeUrl) > DEFAULT_MAX_TYPE_URL_BYTES) {
-    throw budgetRangeError(`ErrorDetail.typeUrl exceeds ${DEFAULT_MAX_TYPE_URL_BYTES} UTF-8 bytes`)
+    throwBudgetError(ctx, `ErrorDetail.typeUrl exceeds ${DEFAULT_MAX_TYPE_URL_BYTES} UTF-8 bytes`)
   }
   const decodedBytes = validateStandardBase64(filtered.value)
   if (decodedBytes > DEFAULT_MAX_DETAIL_BYTES) {
-    throw budgetRangeError(`ErrorDetail decoded value exceeds ${DEFAULT_MAX_DETAIL_BYTES} bytes`)
+    throwBudgetError(ctx, `ErrorDetail decoded value exceeds ${DEFAULT_MAX_DETAIL_BYTES} bytes`)
   }
   return {
     typeUrl: filtered.typeUrl,
@@ -239,10 +244,10 @@ function serializeErrorNode (
 ): GErrorData {
   ctx.remainingNodes -= 1
   if (ctx.remainingNodes < 0) {
-    throw budgetRangeError(`Serialization exceeded maximum node budget (${ctx.policy.maxNodes})`)
+    throwBudgetError(ctx, `Serialization exceeded maximum node budget (${ctx.policy.maxNodes})`)
   }
   if (depth > ctx.policy.maxDepth) {
-    throw budgetRangeError(`Serialization exceeded maximum depth (${ctx.policy.maxDepth})`)
+    throwBudgetError(ctx, `Serialization exceeded maximum depth (${ctx.policy.maxDepth})`)
   }
 
   ctx.activePath.add(err)
@@ -250,16 +255,16 @@ function serializeErrorNode (
     const { code, details: rawDetails } = readGErrorFields(err)
     const rawMessage = typeof err.message === 'string' ? err.message : ''
     if (utf8ByteLength(rawMessage) > DEFAULT_MAX_MESSAGE_BYTES) {
-      throw budgetRangeError(`GError.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
+      throwBudgetError(ctx, `GError.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
     }
 
     if (rawDetails.length > DEFAULT_MAX_DETAILS) {
-      throw budgetRangeError(`GError.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
+      throwBudgetError(ctx, `GError.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
     }
 
     const details: ErrorDetail[] = []
     for (const item of rawDetails) {
-      const serialized = serializeDetail(item, ctx.policy)
+      const serialized = serializeDetail(item, ctx)
       if (serialized !== undefined) {
         details.push(serialized)
       }
@@ -285,15 +290,15 @@ function serializeErrorNode (
     let errors: GErrorData[] | undefined
     if (memberErrors !== undefined && memberErrors.length > 0) {
       if (memberErrors.length > DEFAULT_MAX_ERRORS) {
-        throw budgetRangeError(`Aggregate errors exceed maximum count (${DEFAULT_MAX_ERRORS})`)
+        throwBudgetError(ctx, `Aggregate errors exceed maximum count (${DEFAULT_MAX_ERRORS})`)
       }
       if (depth + 1 > ctx.policy.maxDepth) {
-        throw budgetRangeError(`Aggregate errors exceed maximum depth (${ctx.policy.maxDepth})`)
+        throwBudgetError(ctx, `Aggregate errors exceed maximum depth (${ctx.policy.maxDepth})`)
       }
       errors = []
       for (const member of memberErrors) {
         if (typeof member === 'object' && member !== null && ctx.activePath.has(member)) {
-          throw budgetRangeError('Cyclic reference inside AggregateError.errors')
+          throwBudgetError(ctx, 'Cyclic reference inside AggregateError.errors')
         }
         if (member instanceof Error) {
           errors.push(serializeErrorNode(member, depth + 1, ctx))
@@ -354,20 +359,20 @@ export function serializeGError (
   options?: SerializationOptions,
 ): GErrorData {
   const policy = resolveSerializationPolicy(options)
+  const ctx: SerializeContext = {
+    policy,
+    activePath: new WeakSet(),
+    remainingNodes: policy.maxNodes,
+  }
   try {
-    const ctx: SerializeContext = {
-      policy,
-      activePath: new WeakSet(),
-      remainingNodes: policy.maxNodes,
-    }
     const data = serializeErrorNode(error, 0, ctx)
     const totalBytes = utf8ByteLength(JSON.stringify(data))
     if (totalBytes > policy.maxBytes) {
-      throw budgetRangeError(`Serialized GErrorData exceeds maxBytes (${policy.maxBytes})`)
+      throwBudgetError(ctx, `Serialized GErrorData exceeds maxBytes (${policy.maxBytes})`)
     }
     return data
   } catch (err) {
-    if (policy.overflow === 'degrade' && isBudgetRangeError(err)) {
+    if (policy.overflow === 'degrade' && ctx.budgetError !== undefined && err === ctx.budgetError) {
       return buildDegradedGErrorData(error, policy.maxBytes)
     }
     throw err

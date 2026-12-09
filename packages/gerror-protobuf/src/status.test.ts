@@ -561,6 +561,7 @@ describe('gerror-protobuf', () => {
     const degradedExplicitUndef = toStatus(oversizedErr, { overflow: undefined })
     assert.equal(degradedExplicitUndef.code, Code.ResourceExhausted)
     assert.throws(() => toStatus(oversizedErr, { overflow: 'throw' }), RangeError)
+    assert.throws(() => toStatus(oversizedErr, { overflow: null as never }), TypeError)
 
     // Throwing detailPolicy propagates without retry in toStatus()
     let policyCalls = 0

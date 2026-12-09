@@ -395,5 +395,6 @@ describe('gerror-connect', () => {
     assert.equal(degradedUndef.code, Code.ResourceExhausted as unknown as ConnectCode)
 
     assert.throws(() => toConnectError(huge, { overflow: 'throw' }), RangeError)
+    assert.throws(() => toConnectError(huge, { overflow: null as never }), TypeError)
   })
 })

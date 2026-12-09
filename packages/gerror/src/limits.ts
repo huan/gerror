@@ -26,25 +26,6 @@ const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
-const budgetRangeErrors = new WeakSet<RangeError>()
-
-/**
- * Creates a `RangeError` tagged as a library-detected budget/limit overflow
- * so `overflow: 'degrade'` never swallows caller or engine `RangeError`s.
- */
-export function budgetRangeError (message: string): RangeError {
-  const err = new RangeError(message)
-  budgetRangeErrors.add(err)
-  return err
-}
-
-/**
- * Returns `true` only for `RangeError` instances created by `budgetRangeError()`.
- */
-export function isBudgetRangeError (value: unknown): value is RangeError {
-  return value instanceof RangeError && budgetRangeErrors.has(value)
-}
-
 /**
  * Fits `rawMessage` into `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (measured on
  * the emitted `JSON.stringify(buildEnvelope(msg))`), preserving short messages
@@ -88,7 +69,7 @@ export function fitDegradedMessage (
   if (utf8ByteLength(JSON.stringify(buildEnvelope(''))) <= maxBytes) {
     return ''
   }
-  throw budgetRangeError(`Minimal degraded GErrorData exceeds maxBytes (${maxBytes})`)
+  throw new RangeError(`Minimal degraded GErrorData exceeds maxBytes (${maxBytes})`)
 }
 
 /**
@@ -246,7 +227,7 @@ export function resolveSerializationPolicy (
     throw new TypeError("SerializationOptions.diagnostics must be 'omit' or 'include'")
   }
 
-  const overflow = options.overflow ?? 'throw'
+  const overflow = options.overflow === undefined ? 'throw' : options.overflow
   if (overflow !== 'throw' && overflow !== 'degrade') {
     throw new TypeError("SerializationOptions.overflow must be 'throw' or 'degrade'")
   }

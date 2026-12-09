@@ -310,10 +310,19 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     // 5. Tiny maxBytes that cannot fit even an empty message throws RangeError
     assert.throws(() => tricky.toData({ overflow: 'degrade', maxBytes: 16 }), RangeError)
 
-    // 6. Invalid overflow option throws TypeError
+    // 6. Invalid overflow option (including null) throws TypeError
     assert.throws(() => tricky.toData({ overflow: 'ignore' as never }), TypeError)
+    assert.throws(() => tricky.toData({ overflow: null as never }), TypeError)
 
-    // 7. Throwing detailPolicy (even RangeError) propagates and is NEVER retried under overflow: 'degrade'
+    // 7. Throwing detailPolicy (even a RangeError captured from another GError.stringify() call) propagates and is NEVER retried under overflow: 'degrade'
+    let capturedStringifyRangeError: unknown
+    try {
+      GError.stringify(new GError('x'.repeat(200)), { maxBytes: 30 })
+    } catch (err) {
+      capturedStringifyRangeError = err
+    }
+    assert.ok(capturedStringifyRangeError instanceof RangeError)
+
     let policyCalls = 0
     const oneDetail = new GError('one detail', {
       details: [{ typeUrl: 'a', value: '' }],
@@ -330,6 +339,17 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
       /policy exploded/,
     )
     assert.equal(policyCalls, 1)
+
+    assert.throws(
+      () =>
+        oneDetail.toData({
+          overflow: 'degrade',
+          detailPolicy: () => {
+            throw capturedStringifyRangeError
+          },
+        }),
+      err => err === capturedStringifyRangeError,
+    )
 
     // 8. Throwing user cause getter (RangeError) propagates under overflow: 'degrade'
     const hostileCauseErr = new GError('hostile')

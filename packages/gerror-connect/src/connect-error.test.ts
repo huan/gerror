@@ -666,4 +666,48 @@ describe('gerror-connect', () => {
       )
     }
   })
+
+  it('maps non-GError inputs to Code.Internal "internal error" without leaking wire context', () => {
+    const rawErr = new Error('secret db password')
+    const mapped = toConnectError(rawErr, { diagnostics: 'include' })
+    assert.equal(mapped.code, Code.Internal as unknown as ConnectCode)
+    assert.equal(mapped.rawMessage, 'internal error')
+    assert.equal(mapped.details.length, 0)
+    assert.equal(mapped.cause, rawErr)
+
+    // Re-relaying through middleware must not promote local-only cause or stack to wire details
+    const relayed = toConnectError(mapped, { diagnostics: 'include' })
+    assert.equal(relayed.code, Code.Internal as unknown as ConnectCode)
+    assert.equal(relayed.rawMessage, 'internal error')
+    assert.equal(relayed.details.length, 0)
+    assert.equal(relayed.cause, rawErr)
+
+    // Upstream ConnectError precedence runs before the non-GError Internal fallback
+    const upstream = new ConnectError('upstream down', Code.Unavailable as unknown as ConnectCode)
+    const relayedUpstream = toConnectError(upstream)
+    assert.equal(relayedUpstream.code, Code.Unavailable as unknown as ConnectCode)
+    assert.equal(relayedUpstream.rawMessage, 'upstream down')
+
+    // Relaying a ConnectError with wire ErrorContext cause (and no local .cause) preserves decoded wire cause on .cause
+    const withWireCause = toConnectError(
+      new GError('outer', { code: Code.Unavailable, cause: new Error('inner wire cause') }),
+    )
+    const wireOnlyUpstream = new ConnectError(
+      withWireCause.rawMessage,
+      withWireCause.code,
+      undefined,
+      [],
+    )
+    wireOnlyUpstream.details.push(...withWireCause.details)
+    assert.equal(wireOnlyUpstream.cause, undefined)
+    const relayedWireCause = toConnectError(wireOnlyUpstream)
+    assert.equal(GError.isGError(relayedWireCause.cause), true)
+    assert.equal((relayedWireCause.cause as GError).message, 'inner wire cause')
+
+    const mappedStr = toConnectError('internal stack leak')
+    assert.equal(mappedStr.code, Code.Internal as unknown as ConnectCode)
+    assert.equal(mappedStr.rawMessage, 'internal error')
+    assert.equal(mappedStr.details.length, 0)
+    assert.equal(mappedStr.cause, 'internal stack leak')
+  })
 })

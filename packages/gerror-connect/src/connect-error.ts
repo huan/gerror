@@ -67,7 +67,14 @@ export interface FromConnectErrorOptions {
  * names without custom URL prefixes, so custom `typeUrl` prefixes normalize to
  * `type.googleapis.com/<typeName>` across a Connect hop.
  *
- * When `error` is an existing `ConnectError`, inbound decoding uses
+ * Non-`GError`, non-`ConnectError` inputs are mapped to `Code.Internal` with
+ * message `'internal error'` on the wire (using origin-free `GError.fromData`
+ * so no local stack leaks even under `{ diagnostics: 'include' }`) and the
+ * original value attached locally as `connectError.cause`.
+ *
+ * When `error` is an existing `ConnectError`, only wire state is relayed
+ * (process-local `ConnectError.cause` is kept local and never sent over the
+ * wire); inbound decoding uses
  * `onInvalid: 'fallback'` under effective `overflow: 'degrade'` (the default)
  * and `onInvalid: 'throw'` under `{ overflow: 'throw' }`. Gateways requiring
  * strict intake with degraded outbound sizing should compose
@@ -81,12 +88,24 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
   if (effectiveOverflow !== 'throw' && effectiveOverflow !== 'degrade') {
     throw new TypeError(`Invalid overflow option: ${String(effectiveOverflow)}`)
   }
-  const gerror =
-    error instanceof ConnectError
-      ? fromConnectError(error, {
+  const isConnect = error instanceof ConnectError
+  const isRawNonGError = !isConnect && !GError.isGError(error)
+  const gerror = isConnect
+    ? fromConnectErrorInternal(
+        error,
+        {
           onInvalid: effectiveOverflow === 'degrade' ? 'fallback' : 'throw',
+        },
+        false,
+      )
+    : GError.isGError(error)
+      ? error
+      : GError.fromData({
+          version: 1,
+          code: Code.Internal,
+          message: 'internal error',
+          details: [],
         })
-      : GError.from(error)
   const status = toStatus(gerror, {
     ...options,
     overflow: effectiveOverflow,
@@ -117,7 +136,17 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
     status.code as ConnectCode,
     undefined,
     [],
-    'cause' in gerror ? gerror.cause : undefined,
+    isRawNonGError
+      ? error
+      : isConnect
+        ? error.cause !== undefined
+          ? error.cause
+          : 'cause' in gerror
+            ? gerror.cause
+            : undefined
+        : 'cause' in gerror
+          ? gerror.cause
+          : undefined,
   )
   for (const detail of orderedDetails) {
     connectError.details.push(detail)
@@ -125,22 +154,12 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
   return connectError
 }
 
-/**
- * Converts a `ConnectError` into a local `GError` instance.
- *
- * Uses `error.rawMessage` (not the formatted `[code] ...` message), maps both
- * `OutgoingDetail` and `IncomingDetail` entries into `google.rpc.Status`
- * details, and keeps `error.metadata` (`Headers`) isolated from error details.
- *
- * Defaults to strict validation (`onInvalid: 'throw'`). When `onInvalid: 'fallback'`
- * is specified, inbound `TypeError` / `RangeError` decode failures fall back to a
- * bounded `GError` preserving any valid canonical `Code` (otherwise `Code.Unknown`),
- * bounding `rawMessage` to `DEFAULT_MAX_MESSAGE_BYTES`, dropping all details, and
- * omitting remote diagnostics/cause as well as the local validation error.
- * Caller-owned property/getter errors and local `error.cause` attachment remain
- * outside the inbound fallback scope.
- */
-export function fromConnectError(error: ConnectError, options?: FromConnectErrorOptions): GError {
+/** Internal `fromConnectError` helper allowing wire-only relay without local `ConnectError.cause`. */
+function fromConnectErrorInternal(
+  error: ConnectError,
+  options: FromConnectErrorOptions | undefined,
+  includeLocalCause: boolean,
+): GError {
   if (options !== undefined && (typeof options !== 'object' || options === null)) {
     throw new TypeError('fromConnectError() options must be an object')
   }
@@ -201,7 +220,7 @@ export function fromConnectError(error: ConnectError, options?: FromConnectError
     throw err
   }
 
-  if (data.cause === undefined && error.cause !== undefined) {
+  if (includeLocalCause && data.cause === undefined && error.cause !== undefined) {
     if (data.errors === undefined && data.diagnostics === undefined) {
       return new GError(gerror.message, {
         code: gerror.code,
@@ -216,4 +235,23 @@ export function fromConnectError(error: ConnectError, options?: FromConnectError
     })
   }
   return gerror
+}
+
+/**
+ * Converts a `ConnectError` into a local `GError` instance.
+ *
+ * Uses `error.rawMessage` (not the formatted `[code] ...` message), maps both
+ * `OutgoingDetail` and `IncomingDetail` entries into `google.rpc.Status`
+ * details, and keeps `error.metadata` (`Headers`) isolated from error details.
+ *
+ * Defaults to strict validation (`onInvalid: 'throw'`). When `onInvalid: 'fallback'`
+ * is specified, inbound `TypeError` / `RangeError` decode failures fall back to a
+ * bounded `GError` preserving any valid canonical `Code` (otherwise `Code.Unknown`),
+ * bounding `rawMessage` to `DEFAULT_MAX_MESSAGE_BYTES`, dropping all details, and
+ * omitting remote diagnostics/cause as well as the local validation error.
+ * Caller-owned property/getter errors and local `error.cause` attachment remain
+ * outside the inbound fallback scope.
+ */
+export function fromConnectError(error: ConnectError, options?: FromConnectErrorOptions): GError {
+  return fromConnectErrorInternal(error, options, true)
 }

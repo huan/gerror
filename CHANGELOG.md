@@ -24,9 +24,9 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Clean-slate GError v2 monorepo with three packages: `gerror`, `gerror-protobuf`, and `gerror-connect`.
 - Canonical `Code` (`1..16`, `PascalCase`, `OK = 0` excluded) and `GError extends Error` with unforgeable `#isGError` branding.
-- Versioned plain JSON snapshot `GErrorJSON` (`version: 1`) with `toJSON()`, `toJSON()`, `fromJSON()`, `fromJSON()`, `fromJSON()`, and `JSON.stringify()`.
+- Versioned plain JSON snapshot `GErrorData` (`version: 1`) with `toData()`, `toJSON()`, `fromData()`, `fromJSON()`, `parse()`, and `stringify()`.
 - Bounded traversal, `WeakSet` cycle detection, `detailPolicy` hook, and explicit `diagnostics` disclosure (`omit` by default).
-- `gerror-protobuf`: bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` mapping with `gerror.v1.ErrorContext` and Go interoperability fixtures.
+- `gerror-protobuf`: bidirectional `GError` / `GErrorData` <-> `google.rpc.Status` mapping with `gerror.v1.ErrorContext` and Go interoperability fixtures.
 - `gerror-connect`: bidirectional `GError` <-> `ConnectError` mapping for ConnectRPC v2 with transport metadata isolation.
 
 ### Breaking Changes (from 1.0.x)

@@ -7,7 +7,7 @@
 GError v2 models a single logical failure across three representations:
 
 ```text
-Native Error ──(GError.from)──▶ GError (runtime) ◀──(fromJSON / toJSON)──▶ GErrorJSON (plain JSON)
+Native Error ──(GError.from)──▶ GError (runtime) ◀──(toJSON / fromJSON)──▶ GErrorJSON (plain JSON)
                                                                                  ▲
                                                                    (toStatus / fromStatus)
                                                                                  ▼
@@ -41,13 +41,11 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 | API | Default `overflow` | On Budget / Limit Overflow | On Invalid Input / Schema / `detailPolicy` Throw |
 |---|---|---|---|
 | `new GError(msg, opts)` | — | N/A | `TypeError` (invalid `code` / `0` / `details`) |
-| `err.toJSON(opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
-| `GError.stringify(val, opts?)` | `'throw'` | Throws `RangeError` (or degrades with `{ overflow: 'degrade' }`) | `TypeError` / caller error propagates |
-| `err.toJSON()` | `'degrade'` | Degrades to minimal envelope (throws `RangeError` only if `maxBytes` cannot fit even `""`) | `TypeError` / caller error propagates |
+| `err.toJSON(opts?)` | `'degrade'` | Degrades to minimal envelope (throws `RangeError` with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
 | `toStatus(err, opts?)` | `'degrade'` | Maps non-`GError` inputs to `Internal` / `'internal error'`; degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
 | `toConnectError(err, opts?)` | `'degrade'` | Degrades via `toStatus()` (maps non-`GError`/non-`ConnectError` inputs to `Internal` / `'internal error'` with local `cause`; relays existing `ConnectError` wire state only, using `onInvalid: 'fallback'` under `'degrade'`; throws `TypeError`/`RangeError` under `{ overflow: 'throw' }`) | `TypeError` / caller error propagates |
 | `jsonToStatus(data, opts?)` | strict | Always throws `RangeError` | `TypeError` (version/code/duplicate `ErrorContext`) |
-| `GError.fromJSON` / `fromJSON` / `parse` | strict | Always throws `RangeError` | `TypeError` (schema/Base64/keys) or `SyntaxError` (`parse`) |
+| `GError.fromJSON(input, opts?)` | strict | Always throws `RangeError` | `TypeError` (schema/Base64/keys) or `SyntaxError` (invalid JSON string) |
 | `statusToJSON` / `fromStatus` | strict | Always throws `RangeError` | `TypeError` (`code === 0`, duplicate `ErrorContext`) |
 | `fromConnectError(err, opts?)` | strict (`'throw'`) | Always throws `RangeError` (or bounded `GError` with `details: []` under `{ onInvalid: 'fallback' }`) | `TypeError` (non-`ConnectError`, invalid options, or caller getter error) |
 

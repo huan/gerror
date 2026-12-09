@@ -140,8 +140,8 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     assert.deepEqual(filtered.details, [{ typeUrl: 'type.googleapis.com/a', value: 'AAAA' }])
     assert.equal(withDetails.details[0]?.value, 'AQID')
 
-    assert.throws(() => new GError('x'.repeat(9000)).toJSON(), RangeError)
-    assert.throws(() => new GError('hello').toJSON({ maxBytes: 10 }), RangeError)
+    assert.throws(() => new GError('x'.repeat(9000)).toJSON({ overflow: 'throw' }), RangeError)
+    assert.throws(() => new GError('hello').toJSON({ maxBytes: 10, overflow: 'throw' }), RangeError)
     assert.throws(() => new GError('hello').toJSON({ maxDepth: 0 }), RangeError)
     assert.throws(() => new GError('hello').toJSON({ maxNodes: 1.5 }), TypeError)
     assert.throws(() => new GError('hello').toJSON({ diagnostics: 'invalid' as never }), TypeError)
@@ -178,21 +178,27 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
       typeUrl: `type.googleapis.com/t${i}`,
       value: '',
     }))
-    assert.throws(() => new GError('many', { details: tooManyDetails }).toJSON(), RangeError)
+    assert.throws(
+      () => new GError('many', { details: tooManyDetails }).toJSON({ overflow: 'throw' }),
+      RangeError,
+    )
 
     assert.throws(
       () => new GError('bad-b64', { details: [{ typeUrl: 'a', value: 'bad!' }] }).toJSON(),
       TypeError,
     )
     assert.throws(
-      () => new GError('long-url', { details: [{ typeUrl: 'a'.repeat(513), value: '' }] }).toJSON(),
+      () =>
+        new GError('long-url', { details: [{ typeUrl: 'a'.repeat(513), value: '' }] }).toJSON({
+          overflow: 'throw',
+        }),
       RangeError,
     )
     assert.throws(
       () =>
         new GError('big-detail', {
           details: [{ typeUrl: 'a', value: 'AAAA'.repeat(5500) }],
-        }).toJSON(),
+        }).toJSON({ overflow: 'throw' }),
       RangeError,
     )
     assert.throws(
@@ -205,11 +211,17 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     assert.throws(() => new GError('opts').toJSON(null as never), TypeError)
 
     const tooManyErrors = Array.from({ length: 33 }, (_, i) => new Error(`e${i}`))
-    assert.throws(() => GError.from(new AggregateError(tooManyErrors, 'many')).toJSON(), RangeError)
+    assert.throws(
+      () => GError.from(new AggregateError(tooManyErrors, 'many')).toJSON({ overflow: 'throw' }),
+      RangeError,
+    )
 
     const aggCyclic = new AggregateError([], 'cyc')
     Object.defineProperty(aggCyclic, 'errors', { value: [aggCyclic] })
-    assert.throws(() => new GError('outer', { cause: aggCyclic }).toJSON(), RangeError)
+    assert.throws(
+      () => new GError('outer', { cause: aggCyclic }).toJSON({ overflow: 'throw' }),
+      RangeError,
+    )
 
     const cyclicAggData = GError.from(aggCyclic).toJSON({ diagnostics: 'include' })
     assert.equal(cyclicAggData.errors?.length, 1)
@@ -262,15 +274,14 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     assert.deepEqual(sparseBudget.cause, { kind: 'omitted', reason: 'size-limit' })
   })
 
-  it('supports overflow: degrade in toJSON() and opt-in stringify()/toData(), while keeping strict defaults and propagating caller errors', () => {
+  it('defaults to overflow: degrade in toJSON() and JSON.stringify(), supports overflow: throw, and propagates caller errors', () => {
     const encoder = new TextEncoder()
 
-    // 1. Oversized message & details degrade in toJSON() / JSON.stringify({ err }), while toData() / stringify() throw by default
+    // 1. Oversized message & details degrade in toJSON() and JSON.stringify(), while { overflow: 'throw' } throws
     const hugeMsg = new GError('x'.repeat(9000), { code: Code.InvalidArgument })
-    assert.throws(() => hugeMsg.toJSON(), RangeError)
-    assert.throws(() => JSON.stringify(hugeMsg.toJSON()), RangeError)
+    assert.throws(() => hugeMsg.toJSON({ overflow: 'throw' }), RangeError)
 
-    const jsonSnap = hugeMsg.toJSON({ overflow: 'degrade' })
+    const jsonSnap = hugeMsg.toJSON()
     assert.equal(jsonSnap.code, Code.InvalidArgument)
     assert.equal(jsonSnap.details.length, 0)
     assert.equal(jsonSnap.cause, undefined) // no fabricated cause

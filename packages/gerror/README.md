@@ -10,36 +10,94 @@ Zero-dependency universal error core for ECMAScript and WinterTC runtimes (Node.
 npm install gerror@next
 ```
 
-## Quick Start
+## Public API Overview (Minimal 5-Piece Core)
+
+`import { Code, GError } from 'gerror'` exports:
+
+| API | Role | Notes |
+|---|---|---|
+| `Code` | Frozen enum (`1..16`) of Google RPC failure codes | `OK` (`0`) is excluded and rejected |
+| `new GError(message?, options?)` | Native `Error` subclass with `code`, `details`, `cause` | `message` is optional (same as `new Error()`) |
+| `GError.isGError(value)` | Unforgeable `#isGError` brand check | Rejects spoofed `{ name: 'GError' }` objects |
+| `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
+| `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
+
+---
+
+## Usage Scenarios & Examples
+
+### 1. Creating, Throwing & Subclassing `GError`
 
 ```ts
 import { Code, GError } from 'gerror'
+
+const empty = new GError() // message: '', code: Code.Unknown
 
 const err = new GError('Contact not found', {
   code: Code.NotFound,
   cause: new Error('Database returned 0 rows'),
 })
 
-// Native ECMAScript Error behavior
 console.log(err instanceof Error) // true
-console.log(err instanceof GError) // true
 console.log(GError.isGError(err)) // true
+console.log(err.code) // Code.NotFound (5), read-only
+console.log(err.details) // [], frozen
 
-// Plain JSON-safe snapshot for Redux, CQRS, and event sourcing
-// (diagnostics such as name/stack are omitted by default)
-const data = err.toJSON()
-const json = JSON.stringify(data)
-const restored = GError.fromJSON(json)
+// Typed subclass: prefer passing code/details through super() to keep them read-only
+class ContactNotFoundError extends GError {
+  constructor(contactId: string, cause?: unknown) {
+    super(`Contact ${contactId} not found`, { code: Code.NotFound, cause })
+  }
+}
 ```
 
-## Features
+### 2. Catching & Normalizing `unknown` Errors (`GError.from()`)
 
-- **Native `Error` inheritance:** `GError extends Error` with unforgeable `#isGError` branding (`GError.isGError()`).
-- **Canonical Google RPC `Code`:** All 16 failure codes (`1..16`, `PascalCase`); `OK` (`0`) is excluded and rejected.
-- **Plain JSON-safe `GErrorJSON`:** Versioned (`version: 1`) snapshot via `toJSON()` ↔ `GError.fromJSON(jsonOrString)`.
-- **Loss-aware normalization:** `GError.from(value)` safely wraps arbitrary thrown values, `AggregateError`s, and causes without inferring RPC codes from arbitrary `.code` fields.
-- **Security & resource budgets:** Active-path `WeakSet` cycle detection, bounded depth/nodes/UTF-8 bytes, strict RFC 4648 Base64 validation, and prototype-pollution guards.
-- **Zero runtime dependencies:** Uses only standard ECMAScript + `TextEncoder`/`TextDecoder` (no `Buffer`, `process`, or `fs`).
+```ts
+import { GError } from 'gerror'
+
+try {
+  await riskyOperation()
+} catch (thrown: unknown) {
+  const err = GError.from(thrown)
+  // - Existing GError: returned unchanged (idempotent)
+  // - Native Error: wrapped with `cause: thrown` (preserves `instanceof` & stack)
+  // - AggregateError (e.g. Promise.any): exposes `err.errors`
+  // - Primitives / plain objects / cycles: safely wrapped as Code.Unknown
+  console.error(err.code, err.message, err.cause)
+}
+```
+
+> **Important:** Use `GError.from(thrown)` for arbitrary thrown values (`Code.Unknown`). To restore a serialized `GErrorJSON` snapshot *with* its `Code`, use `GError.fromJSON(json)`.
+
+### 3. Plain JSON Snapshots (`toJSON` / `fromJSON` / `JSON.stringify`)
+
+```ts
+import { Code, GError, type GErrorJSON } from 'gerror'
+
+const err = new GError('Order rejected', {
+  code: Code.FailedPrecondition,
+  cause: new Error('Insufficient balance'),
+})
+
+// Snapshot (defaults: diagnostics: 'omit', cause: 'include', overflow: 'degrade')
+const snapshot: GErrorJSON = err.toJSON()
+
+// Restore from either a GErrorJSON object OR a JSON string (1 MiB pre-parse guard)
+const fromObj = GError.fromJSON(snapshot)
+const fromStr = GError.fromJSON(JSON.stringify(snapshot))
+
+// JSON.stringify() automatically uses overflow: 'degrade' so loggers never crash
+console.log(JSON.stringify({ err }))
+```
+
+### 4. Serialization & Validation Options
+
+- `diagnostics?: 'omit' | 'include'` (default `'omit'`)
+- `cause?: 'redact' | 'include'` (default `'include'` in `toJSON()`, `'redact'` in RPC adapters)
+- `overflow?: 'throw' | 'degrade'` (default `'degrade'`; pass `{ overflow: 'throw' }` for strict failure)
+- `detailPolicy?: (detail: ErrorDetail) => ErrorDetail | undefined`
+- `maxDepth` (8 / cap 32), `maxNodes` (128 / cap 1024), `maxBytes` (65536 / cap 1048576)
 
 ## Subpath Exports
 

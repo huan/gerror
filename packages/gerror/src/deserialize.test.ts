@@ -76,6 +76,20 @@ describe('GError deserialization (fromData / fromJSON / parse)', () => {
     assert.throws(() => GError.fromJSON(123 as never), TypeError)
     assert.throws(() => GError.fromJSON('{not-json'), SyntaxError)
     assert.throws(() => GError.fromJSON('a'.repeat(1_048_577)), RangeError)
+    assert.throws(
+      () =>
+        GError.fromJSON('{"version":1,"code":2,"message":"too-big","details":[]}', {
+          maxBytes: 20,
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        GError.fromJSON('{"version":1,"code":2,"message":"too-big","details":[]}', {
+          maxBytes: 20,
+        }),
+      RangeError,
+    )
 
     const valid: GErrorJSON = {
       version: 1,

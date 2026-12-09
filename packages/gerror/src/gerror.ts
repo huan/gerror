@@ -17,7 +17,7 @@ import type {
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
-import { HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
+import { resolveValidationPolicy, utf8ByteLength, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance } from './metadata.ts'
 import { normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
@@ -172,9 +172,10 @@ export class GError extends Error {
    */
   static fromJSON(json: unknown, options?: ValidationOptions): GError {
     if (typeof json === 'string') {
-      if (json.length > HARD_CAP_MAX_BYTES) {
+      const policy = resolveValidationPolicy(options)
+      if (utf8ByteLength(json) > policy.maxBytes) {
         throw new RangeError(
-          `GError.fromJSON() input exceeds maximum size (${HARD_CAP_MAX_BYTES} bytes)`,
+          `GError.fromJSON() input exceeds maximum serialized size (${policy.maxBytes} bytes)`,
         )
       }
       return deserializeGError(
@@ -190,19 +191,24 @@ export class GError extends Error {
    * Returns a detached, plain JSON-safe `GErrorJSON` snapshot (`version: 1`).
    *
    * Diagnostics (`name`, `stack`, `originalCode`) are omitted by default
-   * unless `options.diagnostics === 'include'`.
+   * unless `options.diagnostics === 'include'`, and `overflow` defaults to
+   * `'degrade'` so direct `toJSON()` and `JSON.stringify()` calls never crash
+   * loggers (pass `{ overflow: 'throw' }` for strict failure).
    *
-   * When called automatically by `JSON.stringify(err)` (which passes a `string`
-   * property key), defaults to `{ overflow: 'degrade' }`; when called directly
-   * with `options?`, defaults to `{ overflow: 'throw' }`.
-   *
-   * @throws {TypeError} When `this.code` was overridden to an invalid code
-   *   (even under `overflow: 'degrade'`).
+   * @throws {TypeError} When `options` is invalid or `this.code` was overridden
+   *   to an invalid code (even under `overflow: 'degrade'`).
    */
   toJSON(optionsOrKey?: SerializationOptions | string): GErrorJSON {
-    const options =
-      typeof optionsOrKey === 'string' ? { overflow: 'degrade' as const } : optionsOrKey
-    return serializeGError(this, options)
+    if (typeof optionsOrKey === 'string' || optionsOrKey === undefined) {
+      return serializeGError(this, { overflow: 'degrade' })
+    }
+    if (typeof optionsOrKey !== 'object' || optionsOrKey === null) {
+      throw new TypeError('SerializationOptions must be an object')
+    }
+    return serializeGError(this, {
+      ...optionsOrKey,
+      overflow: optionsOrKey.overflow === undefined ? 'degrade' : optionsOrKey.overflow,
+    })
   }
 }
 

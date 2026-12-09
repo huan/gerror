@@ -29,55 +29,163 @@ npm install gerror@next gerror-protobuf@next @bufbuild/protobuf
 npm install gerror@next gerror-protobuf@next gerror-connect@next @connectrpc/connect @bufbuild/protobuf
 ```
 
-## Quick Start
+---
 
-### 1. Core `GError` & Plain JSON (`Redux` / `CQRS` / Event Sourcing)
+## Public API Overview (Minimal 5-Piece Core)
+
+The entire `gerror` core runtime API consists of **5 pieces** (`import { Code, GError } from 'gerror'`):
+
+| API | Role | Notes |
+|---|---|---|
+| `Code` | Frozen enum (`1..16`) of Google RPC failure codes | `OK` (`0`) is excluded and rejected |
+| `new GError(message?, options?)` | Native `Error` subclass with `code`, `details`, `cause` | `message` is optional (same as `new Error()`) |
+| `GError.isGError(value)` | Unforgeable `#isGError` brand check | Rejects spoofed `{ name: 'GError' }` objects |
+| `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
+| `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
+
+---
+
+## Usage Scenarios & Examples
+
+### 1. Creating, Throwing & Subclassing `GError`
 
 ```ts
 import { Code, GError } from 'gerror'
 
+// Zero-argument parity with native Error()
+const empty = new GError() // message: '', code: Code.Unknown
+
+// Standard failure with canonical Code and causal Error
 const err = new GError('Contact not found', {
   code: Code.NotFound,
   cause: new Error('Database returned 0 rows'),
 })
 
-// Native Error behavior
 console.log(err instanceof Error) // true
 console.log(GError.isGError(err)) // true
+console.log(err.code) // Code.NotFound (5), read-only
+console.log(err.details) // [], frozen
 
-// Plain JSON-safe snapshot (diagnostics like name/stack are omitted by default)
-// Use GError.from(value) to wrap arbitrary thrown values (defaults to Code.Unknown);
-// use GError.fromJSON(jsonOrString) to restore GErrorJSON snapshots with Code.
-const data = err.toJSON()
-const restored = GError.fromJSON(JSON.stringify(data))
+// Typed subclass: prefer passing code/details through super() to keep them read-only
+class ContactNotFoundError extends GError {
+  constructor(contactId: string, cause?: unknown) {
+    super(`Contact ${contactId} not found`, { code: Code.NotFound, cause })
+  }
+}
+```
+
+### 2. Catching & Normalizing `unknown` Errors (`GError.from()`)
+
+Use `GError.from(value)` at `catch (err: unknown)` boundaries:
+
+```ts
+import { Code, GError } from 'gerror'
+
+try {
+  await riskyOperation()
+} catch (thrown: unknown) {
+  const err = GError.from(thrown)
+  // - Existing GError: returned unchanged (idempotent)
+  // - Native Error: wrapped with `cause: thrown` (preserves `instanceof` & stack)
+  // - AggregateError (e.g. Promise.any): exposes `err.errors`
+  // - Primitives / plain objects / cycles: safely wrapped as Code.Unknown
+  console.error(err.code, err.message, err.cause)
+}
+```
+
+> **Important:** Use `GError.from(thrown)` for arbitrary thrown values (`Code.Unknown`). To restore a serialized `GErrorJSON` snapshot *with* its `Code`, always use `GError.fromJSON(json)`.
+
+### 3. Plain JSON Snapshots (`Redux` / `CQRS` / Event Sourcing / Logging)
+
+```ts
+import { Code, GError, type GErrorJSON } from 'gerror'
+
+const err = new GError('Order rejected', {
+  code: Code.FailedPrecondition,
+  cause: new Error('Insufficient balance'),
+})
+
+// 1. Snapshot (defaults: diagnostics: 'omit', cause: 'include', overflow: 'degrade')
+const snapshot: GErrorJSON = err.toJSON()
+const strictSnapshot: GErrorJSON = err.toJSON({ overflow: 'throw' })
+
+// 2. Restore from either a GErrorJSON object OR a raw JSON string (1 MiB pre-parse guard)
+const fromObj = GError.fromJSON(snapshot)
+const fromStr = GError.fromJSON(JSON.stringify(snapshot))
+
+// 3. Logging with JSON.stringify() automatically uses overflow: 'degrade' so loggers never crash
+console.log(JSON.stringify({ err }))
 ```
 
 See [examples/redux-cqrs.ts](examples/redux-cqrs.ts) for a full runnable example.
 
-### 2. Protobuf `google.rpc.Status` & ConnectRPC v2
+### 4. Structured Metadata (`google.rpc.ErrorInfo` via `details`)
+
+Use `details` (not `cause`) for structured domain metadata such as `domain`, `reason`, and `metadata`:
 
 ```ts
-import { toBinary, fromBinary } from '@bufbuild/protobuf'
 import { Code, GError } from 'gerror'
-import { fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
+import { errorInfo, ErrorInfoSchema, unpackDetail } from 'gerror-protobuf'
+
+const err = new GError('Puppet not ready', {
+  code: Code.FailedPrecondition,
+  details: [
+    errorInfo({
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1', attempt: '1' },
+    }),
+  ],
+})
+
+const info = unpackDetail(err.details[0]!, ErrorInfoSchema)
+console.log(info?.reason, info?.metadata) // 'PUPPET_NOT_READY' { puppetId: 'p1', attempt: '1' }
+```
+
+### 5. Protobuf `google.rpc.Status` & ConnectRPC v2
+
+```ts
+import { fromBinary, toBinary } from '@bufbuild/protobuf'
+import { Code, GError } from 'gerror'
 import { fromConnectError, toConnectError } from 'gerror-connect'
+import { fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
 
 const err = new GError('Puppet not ready', {
   code: Code.FailedPrecondition,
   cause: new Error('Puppet not started'),
 })
 
-// Protobuf Status round trip
-const status = toStatus(err)
+// Protobuf Status round trip (causes are redacted on the wire by default; pass { cause: 'include' } to forward)
+const status = toStatus(err, { cause: 'include' })
 const wireBytes = toBinary(StatusSchema, status)
 const decoded = fromStatus(fromBinary(StatusSchema, wireBytes))
 
-// ConnectRPC v2 round trip
+// ConnectRPC v2 round trip (non-GError inputs fail closed to Code.Internal / 'internal error')
 const connectErr = toConnectError(err)
 const fromConnect = fromConnectError(connectErr)
 ```
 
 See [examples/protobuf-connect.ts](examples/protobuf-connect.ts) for a runnable example with `google.rpc.ErrorInfo`.
+
+### 6. Options & Redaction (`SerializationOptions` / `ValidationOptions`)
+
+| Option | Default (`toJSON()`) | Default (`toStatus()` / `toConnectError()`) | Purpose |
+|---|---|---|---|
+| `diagnostics` | `'omit'` | `'omit'` | `'include'` attaches `name`, `stack`, `originalCode` recursively |
+| `cause` | `'include'` | `'redact'` | `'redact'` emits `{ kind: 'omitted', reason: 'redacted' }` without reading cause getters or charging budgets |
+| `overflow` | `'degrade'` | `'degrade'` | `'degrade'` bounds oversized payloads to a minimal envelope instead of throwing `RangeError` (pass `{ overflow: 'throw' }` for strict failure) |
+| `detailPolicy` | `undefined` | `undefined` | Filter or transform each `ErrorDetail` before serialization |
+| `maxDepth` / `maxNodes` / `maxBytes` | `8` / `128` / `65536` | `8` / `128` / `65536` | Bounded traversal & size budgets (hard caps: `32` / `1024` / `1048576`) |
+
+```ts
+const safe = err.toJSON({
+  diagnostics: 'omit',
+  detailPolicy: (detail) =>
+    detail.typeUrl === 'type.googleapis.com/google.rpc.DebugInfo' ? undefined : detail,
+})
+```
+
+---
 
 ## Canonical Codes
 

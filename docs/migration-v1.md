@@ -19,8 +19,8 @@ throw new GError('Missing', { code: Code.NotFound })
 
 - **v1:** `toJSON()` returned `{ code, details, message, name, stack }`; `GError.fromJSON()` accepted `string | object`.
 - **v2:**
-  - `toJSON(options?)` / `toJSON()` return `GErrorJSON` (`{ version: 1, code, message, details, ... }`) with `diagnostics` omitted by default.
-  - `GError.fromJSON(data)` / `GError.fromJSON(data)` accept validated `GErrorJSON` objects; use `GError.fromJSON(jsonString)` for JSON strings.
+  - `toJSON(options?)` returns `GErrorJSON` (`{ version: 1, code, message, details, ... }`) with `diagnostics` omitted by default.
+  - `GError.fromJSON(jsonOrString, options?)` accepts both validated `GErrorJSON` objects and JSON strings.
   - `details` is `readonly ErrorDetail[]` (`{ typeUrl, value }` in RFC 4648 Base64) instead of `string | undefined`.
 
 ## 3. Symbol-by-Symbol Migration
@@ -29,8 +29,8 @@ throw new GError('Missing', { code: Code.NotFound })
 |---|---|
 | `new GError({ code, message, details })` | `new GError(message, { code, details, cause })` |
 | `GError.from(err)` | `GError.from(err)` (returns `GError` unchanged or wraps as `Code.Unknown`) |
-| `GError.fromJSON(strOrObj)` | `GError.fromJSON(str)` for JSON strings, `GError.fromJSON(obj)` for objects |
-| `err.toJSON()` | `err.toJSON(options?)` / `err.toJSON()` (returns `GErrorJSON`) |
+| `GError.fromJSON(strOrObj)` | `GError.fromJSON(strOrObj)` (accepts both JSON strings and `GErrorJSON` objects) |
+| `err.toJSON()` | `err.toJSON(options?)` (returns `GErrorJSON`) |
 | `err.toGrpcStatus()` / `toEcmaError()` | `toStatus()` / `fromStatus()` in `gerror-protobuf`; `toConnectError()` / `fromConnectError()` in `gerror-connect` |
 | `isGError(v)` | `GError.isGError(v)` |
 | `isEcmaError`, `isGrpcStatus`, `PuppetEventErrorPayload` | Removed from core |

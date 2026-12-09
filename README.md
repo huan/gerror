@@ -43,14 +43,14 @@ The entire `gerror` core runtime API consists of **5 pieces** (`import { Code, G
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
 
-**Save vs. Send:** Persist or replay locally with `err.toJSON()` / `GError.fromJSON()` (keeps `cause` by default; pass `{ overflow: 'throw' }` for durable writes where dropping `errors`/`details`/`diagnostics` on budget overflow is unacceptable), or send across RPC boundaries with `toStatus()` / `fromStatus()` (`gerror-protobuf`) and `toConnectError()` / `fromConnectError()` (`gerror-connect`, which redact `cause` by default). Only `cause` receives an explicit `omitted` marker; under `overflow: 'degrade'`, `errors`, `details`, and `diagnostics` are dropped without a marker.
+**Save vs. Send:** Persist or replay locally with `err.toJSON()` / `GError.fromJSON()` (keeps `cause` by default; pass `{ overflow: 'throw' }` for durable writes), or send across RPC boundaries with `toStatus()` / `fromStatus()` (`gerror-protobuf`) and `toConnectError()` / `fromConnectError()` (`gerror-connect`). Both paths omit `diagnostics` by default, and RPC adapters redact `cause` on send. Only `cause` receives an `omitted` marker (see [Architecture](docs/architecture.md) for degradation details).
 
 ## Drop-In Native ECMAScript `Error`
 
 `GError` is a direct subclass of standard ECMAScript `Error` (`class GError extends Error`). Any library, framework, logger, or test runner that expects a standard `Error` works with `GError` out of the box—you can adopt `GError` gradually without rewriting existing `catch` blocks:
 
 - **Full native compatibility:** `err instanceof Error`, `Error.isError(err)`, `util.types.isNativeError(err)`, `err.message`, `err.stack`, and `err.cause` (including explicit `cause: undefined` / `null`) all behave identically to built-in `Error` subclasses (`TypeError`, `RangeError`).
-- **Seamless subclassing:** Extend `GError` just like `Error` (`class AuthError extends GError { ... }`) to create domain error hierarchies that still serialize cleanly.
+- **Seamless subclassing:** Extend `GError` just like `Error` (`class AuthError extends GError { ... }`) to create domain error hierarchies (`fromJSON()`, `fromStatus()`, and `fromConnectError()` always restore a base `GError` instance; put application identity in `ErrorInfo.reason`).
 - **Structured upgrades without breaking `Error` consumers:** Standard `Error` handlers continue to read `err.message`, `err.stack`, and `err.cause`, while GError-aware code and wire adapters (`JSON.stringify`, `gerror-protobuf`, `gerror-connect`) also read `err.code`, `err.details`, and `toJSON()`.
 
 ---

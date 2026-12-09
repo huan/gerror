@@ -20,7 +20,18 @@ Native Error ──(GError.from)──▶ GError (runtime) ◀──(toJSON / fr
 
 1. **`GError` (Runtime):** Extends native ECMAScript `Error` (`instanceof Error`, `instanceof GError`), carries canonical `code: Code` (1–16) and immutable `details: readonly ErrorDetail[]`, and preserves native `cause`.
 2. **`GErrorJSON` (Plain JSON / Redux / CQRS):** Versioned (`version: 1`) plain-object snapshot safe for `JSON.stringify`, Redux actions/state, and event-sourcing replay.
-3. **`google.rpc.Status` (Protobuf Wire):** *Placement rule: use a Google standard detail where one exists (`Status`, `ErrorInfo`/`RetryInfo`, `DebugInfo` for opted-in stacks); use `gerror.v1.ErrorContext` only for what `google.rpc` cannot express (`name`, `originalCode`, `cause`, `errors`).* Only `cause` receives an explicit `omitted` marker; when `overflow: 'degrade'` triggers, `errors`, `details`, and `diagnostics` are dropped without a marker (use `{ overflow: 'throw' }` for durable writes).
+3. **`google.rpc.Status` (Protobuf Wire):** *Placement rule: use a Google standard detail where one exists (`Status`, `ErrorInfo`/`RetryInfo`, `DebugInfo` for opted-in stacks); use [`gerror.v1.ErrorContext`](../packages/gerror-protobuf/proto/gerror/v1/error_context.proto) only for what `google.rpc` cannot express (`name`, `originalCode`, `cause`, `errors`).*
+
+   | `GErrorJSON` Field | Protobuf Wire Location | Notes |
+   |---|---|---|
+   | `code` | `google.rpc.Status.code` | Canonical `1..16`; incoming `0` (`OK`) throws `TypeError`, unknown nonzero maps to `Code.Unknown` + `original_rpc_code`. |
+   | `message` | `google.rpc.Status.message` | UTF-8 capped (`8192` bytes by default). |
+   | `details[]` | `google.rpc.Status.details[]` (`google.protobuf.Any`) | Standard `google.rpc.*` details and opaque third-party `Any` bytes pass through untouched. |
+   | `diagnostics.stack` | `google.rpc.DebugInfo` (`detail: "gerror.v1.stack"`) | Reuses Google's standard `DebugInfo` (at most one tagged entry per node). |
+   | `diagnostics.name` | `ErrorContext.name` | Omitted unless `{ diagnostics: 'include' }`. |
+   | `diagnostics.originalCode` | `ErrorContext.original_rpc_code` / `original_error_code` | Splits `int32` RPC codes vs string/non-`int32` codes. |
+   | `cause` | `ErrorContext.cause` (`oneof`) | `error_cause` (`Status`), `value_cause` (`Value`), or `omitted_cause` (`OmittedCause`). |
+   | `errors[]` | `ErrorContext.errors` (`repeated google.rpc.Status`) | Recursive `AggregateError` members. |
 
 ## 2. Package Boundaries
 
@@ -48,4 +59,4 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 | `fromStatus(status, opts?)` | strict | Always throws `RangeError` | `TypeError` (`code === 0`, duplicate `ErrorContext`) |
 | `fromConnectError(err, opts?)` | strict (`'throw'`) | Always throws `RangeError` (or bounded `GError` with `details: []` under `{ onInvalid: 'fallback' }`) | `TypeError` (non-`ConnectError`, invalid options, or caller getter error) |
 
-> **Note on degraded minimal envelopes:** When `overflow: 'degrade'` triggers, the emitted `GErrorJSON` preserves `version: 1` and `code`, sets `details: []`, drops `diagnostics` and aggregate `errors` (without a fabricated `errors` marker), fits `message` to `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (appending `'…'` only if truncated), and preserves any existing `omittedCause` (or emits `{ kind: 'omitted', reason: 'size-limit' }` only if a cause was present).
+> **Note on degraded minimal envelopes (loss-marking scope):** Only `cause` receives an explicit `omitted` marker (`{ kind: 'omitted', reason: 'size-limit' }`). When `overflow: 'degrade'` triggers, the emitted `GErrorJSON` preserves `version: 1` and `code`, sets `details: []`, drops `details`, `diagnostics`, and aggregate `errors` without markers (pass `{ overflow: 'throw' }` for durable writes), fits `message` to `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (appending `'…'` only if truncated), and preserves any existing `omittedCause`.

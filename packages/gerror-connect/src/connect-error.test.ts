@@ -19,7 +19,14 @@ import { createTransport as createConnectTransport } from '@connectrpc/connect/p
 import { createTransport as createGrpcTransport } from '@connectrpc/connect/protocol-grpc'
 import { createTransport as createGrpcWebTransport } from '@connectrpc/connect/protocol-grpc-web'
 import { Code, GError } from 'gerror'
-import { ErrorInfoSchema, fromStatus, RetryInfoSchema, StatusSchema, toStatus } from 'gerror-protobuf'
+import {
+  ErrorInfoSchema,
+  fromStatus,
+  packDetail,
+  RetryInfoSchema,
+  StatusSchema,
+  toStatus,
+} from 'gerror-protobuf'
 
 import { fromConnectError, toConnectError } from './mod.ts'
 
@@ -254,7 +261,11 @@ describe('gerror-connect', () => {
 
     const origin = new GError('gateway fail', {
       code: Code.Unavailable,
-      details: [{ typeUrl: 'type.googleapis.com/acme.Custom', value: 'AQI=' }],
+      details: [
+        { typeUrl: 'type.googleapis.com/acme.CustomFirst', value: 'AQI=' },
+        packDetail(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' }),
+        { typeUrl: 'type.googleapis.com/acme.CustomLast', value: 'BAM=' },
+      ],
     })
 
     const hop1Transport = createRouterTransport(({ service }) => {
@@ -289,9 +300,14 @@ describe('gerror-connect', () => {
       (err: unknown) => {
         const gerr = fromConnectError(err as ConnectError)
         assert.equal(gerr.code, Code.Unavailable)
-        assert.deepEqual(gerr.details, [
-          { typeUrl: 'type.googleapis.com/acme.Custom', value: 'AQI=' },
-        ])
+        assert.deepEqual(
+          gerr.details.map((d) => d.typeUrl),
+          [
+            'type.googleapis.com/acme.CustomFirst',
+            `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+            'type.googleapis.com/acme.CustomLast',
+          ],
+        )
         return true
       },
     )
@@ -352,9 +368,13 @@ describe('gerror-connect', () => {
           const gerr = fromConnectError(err as ConnectError)
           assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
           assert.deepEqual(
-            gerr.details,
-            [{ typeUrl: 'type.googleapis.com/acme.Custom', value: 'AQI=' }],
-            `${proto.name} details`,
+            gerr.details.map((d) => d.typeUrl),
+            [
+              'type.googleapis.com/acme.CustomFirst',
+              `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+              'type.googleapis.com/acme.CustomLast',
+            ],
+            `${proto.name} detail order`,
           )
           return true
         },

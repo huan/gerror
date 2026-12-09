@@ -55,8 +55,7 @@ export function toConnectError (
 ): ConnectError {
   const gerror = error instanceof ConnectError ? fromConnectError(error) : GError.from(error)
   const status = toStatus(gerror, options)
-  const outgoingDetails: OutgoingDetail[] = []
-  const rawUnknownDetails: Array<{ type: string; value: Uint8Array }> = []
+  const orderedDetails: Array<OutgoingDetail | { type: string; value: Uint8Array }> = []
 
   for (const any of status.details) {
     const typeName = typeNameFromUrl(any.typeUrl)
@@ -64,14 +63,14 @@ export function toConnectError (
     if (desc !== undefined) {
       const unpacked = anyUnpack(any, desc)
       if (unpacked !== undefined) {
-        outgoingDetails.push({
+        orderedDetails.push({
           desc,
           value: unpacked as unknown as Record<string, unknown>,
         })
         continue
       }
     }
-    rawUnknownDetails.push({
+    orderedDetails.push({
       type: typeName,
       value: any.value,
     })
@@ -81,11 +80,11 @@ export function toConnectError (
     status.message,
     status.code as ConnectCode,
     undefined,
-    outgoingDetails,
+    [],
     'cause' in gerror ? gerror.cause : undefined,
   )
-  for (const raw of rawUnknownDetails) {
-    connectError.details.push(raw)
+  for (const detail of orderedDetails) {
+    connectError.details.push(detail)
   }
   return connectError
 }

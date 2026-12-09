@@ -372,7 +372,11 @@ function decodeStatusNode (
  * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
  */
 export function dataToStatus (data: GErrorData, options?: ValidationOptions): Status {
-  return encodeStatusNode(data, 0, createStatusBudget(options))
+  const budget = createStatusBudget(options)
+  if (utf8Bytes(JSON.stringify(data)) > budget.maxBytes) {
+    throw new RangeError(`GErrorData exceeds maximum serialized size (${budget.maxBytes} bytes)`)
+  }
+  return encodeStatusNode(data, 0, budget)
 }
 
 /**

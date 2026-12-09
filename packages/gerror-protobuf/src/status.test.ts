@@ -527,5 +527,20 @@ describe('gerror-protobuf', () => {
     assert.equal((wideRestored.cause as number[]).length, 200)
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 0 }), RangeError)
     assert.throws(() => fromStatus(wideStatus, { maxNodes: 1.5 }), TypeError)
+
+    // maxBytes budget enforced by dataToStatus()
+    assert.throws(
+      () =>
+        dataToStatus(
+          {
+            version: 1,
+            code: Code.Unknown,
+            message: 'x'.repeat(100),
+            details: [],
+          },
+          { maxBytes: 64 },
+        ),
+      RangeError,
+    )
   })
 })

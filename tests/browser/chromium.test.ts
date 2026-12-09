@@ -27,6 +27,7 @@ describe('Chromium browser compatibility', () => {
       {
         "imports": {
           "gerror": "/dist/mod.js",
+          "gerror/limits": "/dist/limits-export.js",
           "gerror-protobuf": "/proto-dist/mod.js",
           "@bufbuild/protobuf": "/bufbuild/index.js",
           "@bufbuild/protobuf/wkt": "/bufbuild/wkt/index.js",

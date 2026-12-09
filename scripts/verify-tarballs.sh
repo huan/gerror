@@ -57,10 +57,26 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import * as gerrorMod from 'gerror'
 import { Code, GError } from 'gerror'
+import * as limitsMod from 'gerror/limits'
 import { fromStatus, toStatus } from 'gerror-protobuf'
 import { fromConnectError, toConnectError } from 'gerror-connect'
 
 assert.deepEqual(Object.keys(gerrorMod).sort(), ['Code', 'GError'])
+assert.deepEqual(Object.keys(limitsMod).sort(), [
+  'DEFAULT_MAX_BYTES',
+  'DEFAULT_MAX_DEPTH',
+  'DEFAULT_MAX_DETAILS',
+  'DEFAULT_MAX_DETAIL_BYTES',
+  'DEFAULT_MAX_ERRORS',
+  'DEFAULT_MAX_MESSAGE_BYTES',
+  'DEFAULT_MAX_NODES',
+  'DEFAULT_MAX_STACK_BYTES',
+  'DEFAULT_MAX_TYPE_URL_BYTES',
+  'HARD_CAP_MAX_BYTES',
+  'HARD_CAP_MAX_DEPTH',
+  'HARD_CAP_MAX_NODES',
+])
+assert.equal(existsSync('node_modules/gerror/dist/limits-export.d.ts'), true, 'gerror missing dist/limits-export.d.ts')
 for (const pkg of ['gerror', 'gerror-protobuf', 'gerror-connect']) {
   assert.equal(existsSync(`node_modules/${pkg}/dist/mod.d.ts`), true, `${pkg} missing dist/mod.d.ts`)
   assert.equal(existsSync(`node_modules/${pkg}/README.md`), true, `${pkg} missing README.md`)

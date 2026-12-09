@@ -208,6 +208,11 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     Object.defineProperty(aggCyclic, 'errors', { value: [aggCyclic] })
     assert.throws(() => new GError('outer', { cause: aggCyclic }).toData(), RangeError)
 
+    const cyclicAggData = GError.from(aggCyclic).toData({ diagnostics: 'include' })
+    assert.equal(cyclicAggData.errors?.length, 1)
+    assert.equal(cyclicAggData.errors?.[0]?.message, 'Unknown error (cyclic cause)')
+    assert.equal(cyclicAggData.errors?.[0]?.diagnostics, undefined)
+
     // Empty AggregateError omits errors field
     const emptyAgg = GError.from(new AggregateError([], 'empty'))
     assert.equal(emptyAgg.toData().errors, undefined)

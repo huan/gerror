@@ -19,6 +19,20 @@ import {
   type SerializationOptions,
   type ValidationOptions,
 } from 'gerror'
+import {
+  DEFAULT_MAX_BYTES as MAX_BYTES,
+  DEFAULT_MAX_DEPTH as MAX_DEPTH,
+  DEFAULT_MAX_DETAIL_BYTES as MAX_DETAIL_BYTES,
+  DEFAULT_MAX_DETAILS as MAX_DETAILS,
+  DEFAULT_MAX_ERRORS as MAX_ERRORS,
+  DEFAULT_MAX_MESSAGE_BYTES as MAX_MESSAGE_BYTES,
+  DEFAULT_MAX_NODES as MAX_NODES,
+  DEFAULT_MAX_STACK_BYTES as MAX_STACK_BYTES,
+  DEFAULT_MAX_TYPE_URL_BYTES as MAX_TYPE_URL_BYTES,
+  HARD_CAP_MAX_BYTES,
+  HARD_CAP_MAX_DEPTH,
+  HARD_CAP_MAX_NODES,
+} from 'gerror/limits'
 
 import {
   anyToDetail,
@@ -38,18 +52,6 @@ import {
 import { DebugInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 import { type Status, StatusSchema } from './generated/google/rpc/status_pb.ts'
 
-const MAX_DEPTH = 8
-const MAX_NODES = 128
-const MAX_MESSAGE_BYTES = 8192
-const MAX_STACK_BYTES = 16_384
-const MAX_DETAILS = 32
-const MAX_DETAIL_BYTES = 16_384
-const MAX_TYPE_URL_BYTES = 512
-const MAX_ERRORS = 32
-const MAX_BYTES = 65_536
-const HARD_CAP_MAX_DEPTH = 32
-const HARD_CAP_MAX_NODES = 1024
-const HARD_CAP_MAX_BYTES = 1_048_576
 const MAX_CONTEXT_WIRE_BYTES = HARD_CAP_MAX_BYTES
 const MAX_INT32 = 2_147_483_647
 const MIN_INT32 = -2_147_483_648
@@ -381,7 +383,10 @@ function decodeStatusNode (
 }
 
 /**
- * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
+ * Builds a minimal degraded `GErrorData` snapshot when Status encoding exceeds budget.
+ *
+ * Keeps `data.message` verbatim because `data` already passed core serialization
+ * under the same `DEFAULT_MAX_MESSAGE_BYTES` (8192-byte) limit.
  */
 function degradeStatusData (data: GErrorData): GErrorData {
   let cause: ErrorCause | undefined
@@ -409,6 +414,9 @@ function encodeStatusWithBudget (
   return encodeStatusNode(data, 0, budget)
 }
 
+/**
+ * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
+ */
 export function dataToStatus (data: GErrorData, options?: ValidationOptions): Status {
   return encodeStatusWithBudget(data, createStatusBudget(options))
 }

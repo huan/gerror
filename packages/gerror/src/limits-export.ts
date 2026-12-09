@@ -1,0 +1,17 @@
+/**
+ * Public resource budget defaults and hard caps for GError serialization and validation.
+ */
+export {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_DEPTH,
+  DEFAULT_MAX_DETAIL_BYTES,
+  DEFAULT_MAX_DETAILS,
+  DEFAULT_MAX_ERRORS,
+  DEFAULT_MAX_MESSAGE_BYTES,
+  DEFAULT_MAX_NODES,
+  DEFAULT_MAX_STACK_BYTES,
+  DEFAULT_MAX_TYPE_URL_BYTES,
+  HARD_CAP_MAX_BYTES,
+  HARD_CAP_MAX_DEPTH,
+  HARD_CAP_MAX_NODES,
+} from './limits.ts'

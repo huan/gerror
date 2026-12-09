@@ -34,7 +34,11 @@ describe('Go <-> TypeScript google.rpc.Status interoperability', () => {
 
     assert.equal(gerr.code, Code.FailedPrecondition)
     assert.equal(gerr.message, 'go puppet not ready')
-    assert.equal(gerr.info !== undefined, true)
+    assert.deepEqual(gerr.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'go-1', region: 'us-east' },
+    })
     assert.equal(gerr.details.length, 2)
     assert.equal(gerr.details[1]?.typeUrl, 'type.googleapis.com/acme.v1.GoOpaque')
 

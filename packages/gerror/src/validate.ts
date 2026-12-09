@@ -20,6 +20,7 @@ import {
   DEFAULT_MAX_DETAIL_BYTES,
   DEFAULT_MAX_DETAILS,
   DEFAULT_MAX_ERRORS,
+  DEFAULT_MAX_INFO_BYTES,
   DEFAULT_MAX_INFO_DOMAIN_BYTES,
   DEFAULT_MAX_INFO_METADATA_ENTRIES,
   DEFAULT_MAX_INFO_METADATA_KEY_BYTES,
@@ -33,7 +34,7 @@ import {
   validateStandardBase64,
 } from './limits.ts'
 
-const ERROR_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.ErrorInfo'
+const ERROR_INFO_TYPE_NAME = 'google.rpc.ErrorInfo'
 const ALLOWED_DETAIL_KEYS = new Set(['typeUrl', 'value'])
 const ALLOWED_INFO_KEYS = new Set(['domain', 'reason', 'metadata'])
 const ALLOWED_DIAGNOSTICS_KEYS = new Set(['name', 'stack', 'originalCode'])
@@ -162,12 +163,18 @@ export function validateErrorInfo(
   if (typeof domain !== 'string' || typeof reason !== 'string') {
     throw new TypeError('ErrorInfo requires string domain and reason')
   }
-  if (utf8ByteLength(domain) > DEFAULT_MAX_INFO_DOMAIN_BYTES) {
+  if (domain.length === 0 || reason.length === 0) {
+    throw new TypeError('ErrorInfo requires non-empty domain and reason')
+  }
+  const domainBytes = utf8ByteLength(domain)
+  if (domainBytes > DEFAULT_MAX_INFO_DOMAIN_BYTES) {
     throw new RangeError(`ErrorInfo.domain exceeds ${DEFAULT_MAX_INFO_DOMAIN_BYTES} UTF-8 bytes`)
   }
-  if (utf8ByteLength(reason) > DEFAULT_MAX_INFO_REASON_BYTES) {
+  const reasonBytes = utf8ByteLength(reason)
+  if (reasonBytes > DEFAULT_MAX_INFO_REASON_BYTES) {
     throw new RangeError(`ErrorInfo.reason exceeds ${DEFAULT_MAX_INFO_REASON_BYTES} UTF-8 bytes`)
   }
+  let totalInfoBytes = domainBytes + reasonBytes
 
   const rawMetadata = readOwnProperty(raw, 'metadata', foreignRealmRecords)
   let metadata: Record<string, string> | undefined
@@ -186,7 +193,8 @@ export function validateErrorInfo(
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         throw new TypeError(`Disallowed key "${key}" in ErrorInfo.metadata`)
       }
-      if (utf8ByteLength(key) > DEFAULT_MAX_INFO_METADATA_KEY_BYTES) {
+      const keyBytes = utf8ByteLength(key)
+      if (keyBytes > DEFAULT_MAX_INFO_METADATA_KEY_BYTES) {
         throw new RangeError(
           `ErrorInfo.metadata key exceeds ${DEFAULT_MAX_INFO_METADATA_KEY_BYTES} UTF-8 bytes`,
         )
@@ -195,10 +203,15 @@ export function validateErrorInfo(
       if (typeof val !== 'string') {
         throw new TypeError(`ErrorInfo.metadata["${key}"] must be a string`)
       }
-      if (utf8ByteLength(val) > DEFAULT_MAX_INFO_METADATA_VALUE_BYTES) {
+      const valBytes = utf8ByteLength(val)
+      if (valBytes > DEFAULT_MAX_INFO_METADATA_VALUE_BYTES) {
         throw new RangeError(
           `ErrorInfo.metadata["${key}"] exceeds ${DEFAULT_MAX_INFO_METADATA_VALUE_BYTES} UTF-8 bytes`,
         )
+      }
+      totalInfoBytes += keyBytes + valBytes
+      if (totalInfoBytes > DEFAULT_MAX_INFO_BYTES) {
+        throw new RangeError(`ErrorInfo exceeds ${DEFAULT_MAX_INFO_BYTES} UTF-8 bytes`)
       }
       metadata[key] = val
     }
@@ -215,6 +228,12 @@ export function validateErrorInfo(
   return freeze ? Object.freeze(normalized) : normalized
 }
 
+export function isErrorInfoTypeUrl(typeUrl: string): boolean {
+  const slashIdx = typeUrl.lastIndexOf('/')
+  const typeName = slashIdx >= 0 ? typeUrl.slice(slashIdx + 1) : typeUrl
+  return typeName === ERROR_INFO_TYPE_NAME
+}
+
 export function assertNoErrorInfoConflict(
   info: ErrorInfo | undefined,
   details: readonly ErrorDetail[],
@@ -223,7 +242,7 @@ export function assertNoErrorInfoConflict(
     return
   }
   for (const detail of details) {
-    if (detail.typeUrl === ERROR_INFO_TYPE_URL) {
+    if (isErrorInfoTypeUrl(detail.typeUrl)) {
       throw new TypeError(
         'Cannot specify both GError.info and a google.rpc.ErrorInfo entry in details',
       )

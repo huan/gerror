@@ -7,7 +7,7 @@
  * third-party `DebugInfo` entries.
  */
 
-import { create, fromBinary } from '@bufbuild/protobuf'
+import { create } from '@bufbuild/protobuf'
 import { anyPack, anyUnpack } from '@bufbuild/protobuf/wkt'
 import {
   Code,
@@ -41,10 +41,11 @@ import {
   DEBUG_INFO_TYPE_URL,
   detailToAny,
   ERROR_CONTEXT_TYPE_URL,
-  ERROR_INFO_TYPE_URL,
   GERROR_STACK_DETAIL_TAG,
+  isErrorInfoTypeUrl,
   jsonToProtoValue,
   protoValueToJson,
+  tryLiftErrorInfoBytes,
 } from './details.ts'
 import {
   type ErrorContext,
@@ -142,7 +143,7 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
       throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
     }
-    if (data.info !== undefined && detail.typeUrl === ERROR_INFO_TYPE_URL) {
+    if (data.info !== undefined && isErrorInfoTypeUrl(detail.typeUrl)) {
       throw new TypeError(
         'Cannot specify both GError.info and a google.rpc.ErrorInfo entry in details',
       )
@@ -318,20 +319,18 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
   let info: CoreErrorInfo | undefined
   const errorInfoIndices: number[] = []
   for (let i = 0; i < details.length; i += 1) {
-    if (details[i]?.typeUrl === ERROR_INFO_TYPE_URL) {
+    const entry = details[i]
+    if (entry !== undefined && isErrorInfoTypeUrl(entry.typeUrl)) {
       errorInfoIndices.push(i)
     }
   }
   if (errorInfoIndices.length === 1) {
     const idx = errorInfoIndices[0]!
-    const unpacked = fromBinary(ErrorInfoSchema, base64ToBytes(details[idx]!.value))
-    const metadataKeys = Object.keys(unpacked.metadata)
-    info = {
-      domain: unpacked.domain,
-      reason: unpacked.reason,
-      ...(metadataKeys.length > 0 ? { metadata: { ...unpacked.metadata } } : {}),
+    const lifted = tryLiftErrorInfoBytes(base64ToBytes(details[idx]!.value))
+    if (lifted !== undefined) {
+      info = lifted
+      details.splice(idx, 1)
     }
-    details.splice(idx, 1)
   }
   if (details.length > MAX_DETAILS) {
     throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)

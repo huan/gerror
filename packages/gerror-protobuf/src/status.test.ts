@@ -815,5 +815,108 @@ describe('gerror-protobuf', () => {
       reason: 'REASON_TWO',
     })
     assert.equal(upgraded.errors?.[0]?.details.length, 0)
+
+    // 17-entry metadata identity round-trips cleanly through Status under default bounds
+    const seventeenMeta: Record<string, string> = {}
+    for (let i = 0; i < 17; i += 1) {
+      seventeenMeta[`k${i}`] = 'v'.repeat(500)
+    }
+    const seventeenErr = new GError('seventeen', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'SEVENTEEN_ENTRIES', metadata: seventeenMeta },
+    })
+    const seventeenRestored = fromStatus(toStatus(seventeenErr))
+    assert.deepEqual(seventeenRestored.info, seventeenErr.info)
+
+    // Unrepresentable legacy ErrorInfo details stay opaque in details[] across fromStatus/toStatus and upgradeJSON
+    const thirtyThreeMeta: Record<string, string> = {}
+    for (let i = 0; i < 33; i += 1) {
+      thirtyThreeMeta[`k${i}`] = 'v'
+    }
+    const overEntriesAny = anyPack(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, {
+        domain: 'wechaty.dev',
+        reason: 'TOO_MANY_KEYS',
+        metadata: thirtyThreeMeta,
+      }),
+    )
+    const overEntriesStatus = create(StatusSchema, {
+      code: Code.FailedPrecondition,
+      message: '33-keys',
+      details: [overEntriesAny],
+    })
+    const decodedOverEntries = fromStatus(overEntriesStatus)
+    assert.equal(decodedOverEntries.info, undefined)
+    assert.equal(decodedOverEntries.details.length, 1)
+    assert.deepEqual(toStatus(decodedOverEntries).details[0]?.value, overEntriesAny.value)
+
+    const baseInfoBytes = toBinary(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, {
+        domain: 'wechaty.dev',
+        reason: 'HAS_UNKNOWN',
+      }),
+    )
+    const unknownFieldAny = create(AnySchema, {
+      typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+      value: new Uint8Array([...baseInfoBytes, 0x98, 0x06, 0x01]), // field 99, wire type 0, value 1
+    })
+    const decodedUnknownField = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'unknown-field',
+        details: [unknownFieldAny],
+      }),
+    )
+    assert.equal(decodedUnknownField.info, undefined)
+    assert.equal(decodedUnknownField.details.length, 1)
+    assert.deepEqual(toStatus(decodedUnknownField).details[0]?.value, unknownFieldAny.value)
+
+    const truncatedAny = create(AnySchema, {
+      typeUrl: `type.googleapis.com/${ErrorInfoSchema.typeName}`,
+      value: new Uint8Array([0x0a, 0x7f]), // truncated length-delimited field
+    })
+    const decodedTruncated = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'truncated',
+        details: [truncatedAny],
+      }),
+    )
+    assert.equal(decodedTruncated.info, undefined)
+    assert.equal(decodedTruncated.details.length, 1)
+
+    const emptyReasonAny = anyPack(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: '' }),
+    )
+    const decodedEmptyReason = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'empty-reason',
+        details: [emptyReasonAny],
+      }),
+    )
+    assert.equal(decodedEmptyReason.info, undefined)
+    assert.equal(decodedEmptyReason.details.length, 1)
+
+    // upgradeJSON() leaves all 4 unrepresentable legacy details untouched
+    for (const opaqueDetail of [
+      decodedOverEntries.details[0]!,
+      decodedUnknownField.details[0]!,
+      decodedTruncated.details[0]!,
+      decodedEmptyReason.details[0]!,
+    ]) {
+      const snap: GErrorJSON = {
+        version: 1,
+        code: Code.FailedPrecondition,
+        message: 'unupgradable',
+        details: [opaqueDetail],
+      }
+      const res = upgradeJSON(snap)
+      assert.equal(res.info, undefined)
+      assert.deepEqual(res.details, [opaqueDetail])
+    }
   })
 })

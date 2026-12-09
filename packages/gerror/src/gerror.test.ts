@@ -317,7 +317,18 @@ describe('GError', () => {
       TypeError,
     )
 
+    assert.throws(
+      () =>
+        new GError('conflict-custom-prefix', {
+          info: { domain: 'd', reason: 'r' },
+          details: [{ typeUrl: 'example.com/google.rpc.ErrorInfo', value: '' }],
+        }),
+      TypeError,
+    )
+
     // Bounds & malformed info checks
+    assert.throws(() => new GError('bad', { info: { domain: '', reason: 'r' } }), TypeError)
+    assert.throws(() => new GError('bad', { info: { domain: 'd', reason: '' } }), TypeError)
     assert.throws(() => new GError('bad', { info: { domain: 'd', reason: 1 as never } }), TypeError)
     assert.throws(
       () => new GError('bad', { info: { domain: 'd'.repeat(257), reason: 'r' } }),

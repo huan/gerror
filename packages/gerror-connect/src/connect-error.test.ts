@@ -66,6 +66,18 @@ describe('gerror-connect', () => {
     assert.equal(restored.details.length, 0)
     assert.equal(GError.isGError(restored.cause), true)
     assert.equal((restored.cause as GError).code, Code.DeadlineExceeded)
+
+    // 17-entry metadata identity round-trips cleanly across ConnectError
+    const seventeenMeta: Record<string, string> = {}
+    for (let i = 0; i < 17; i += 1) {
+      seventeenMeta[`k${i}`] = 'v'.repeat(500)
+    }
+    const seventeenErr = new GError('seventeen', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'SEVENTEEN_ENTRIES', metadata: seventeenMeta },
+    })
+    const seventeenRestored = fromConnectError(toConnectError(seventeenErr))
+    assert.deepEqual(seventeenRestored.info, seventeenErr.info)
   })
 
   it('handles incoming wire details, local ConnectError causes, and isolates metadata headers', () => {

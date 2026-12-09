@@ -182,7 +182,7 @@ export function normalizeAggregateMembers<T extends Error>(
   return aggregateErrors.length > 0 ? aggregateErrors : undefined
 }
 
-function isNativeError(value: unknown): value is Error {
+export function isNativeError(value: unknown): value is Error {
   try {
     return typeof Error.isError === 'function' ? Error.isError(value) : value instanceof Error
   } catch {
@@ -283,7 +283,7 @@ export function normalizeToGError<T extends Error>(
       const errorsProp = safeReadProperty(value, 'errors')
       if (errorsProp.present && Array.isArray(errorsProp.value) && errorsProp.value.length > 0) {
         aggregateErrors = normalizeAggregateMembers(
-          errorsProp.value,
+          Array.prototype.values.call(errorsProp.value),
           isGError,
           createGError,
           activePath,

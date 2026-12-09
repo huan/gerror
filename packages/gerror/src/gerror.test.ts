@@ -233,6 +233,28 @@ describe('GError', () => {
     }
     assert.throws(() => new GError('bad iter', { errors: throwingIter() }), /iter boom/)
 
+    // Root node is charged against the shared budget (parity with from(AggregateError): [32, 32, 32, 27])
+    const makeGroup = () =>
+      new AggregateError(
+        Array.from({ length: 32 }, (_, i) => new Error(`leaf-${i}`)),
+        'group',
+      )
+    const ctorFourGroups = new GError('four', {
+      code: Code.Internal,
+      errors: [makeGroup(), makeGroup(), makeGroup(), makeGroup()],
+    })
+    const fromFourGroups = GError.from(
+      new AggregateError([makeGroup(), makeGroup(), makeGroup(), makeGroup()], 'four'),
+    )
+    assert.deepEqual(
+      ctorFourGroups.errors?.map((g) => (g as GError).errors?.length),
+      [32, 32, 32, 27],
+    )
+    assert.deepEqual(
+      ctorFourGroups.errors?.map((g) => (g as GError).errors?.length),
+      fromFourGroups.errors?.map((g) => (g as GError).errors?.length),
+    )
+
     assert.throws(() => new GError('bad', { errors: 123 as never }), TypeError)
     assert.throws(() => new GError('bad', { errors: null as never }), TypeError)
   })

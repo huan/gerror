@@ -17,7 +17,7 @@ import type {
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
-import { HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
+import { DEFAULT_MAX_NODES, HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance, setGErrorMetadata } from './metadata.ts'
 import { normalizeAggregateMembers, normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
@@ -114,6 +114,9 @@ export class GError extends Error {
         errors,
         GError.isGError,
         (msg, opts) => new GError(msg, opts),
+        undefined,
+        0,
+        { remainingNodes: DEFAULT_MAX_NODES - 1 },
       )
       if (normalizedErrors !== undefined) {
         setGErrorMetadata(this, { errors: normalizedErrors })

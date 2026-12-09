@@ -138,12 +138,29 @@ describe('GError.from()', () => {
       const foreignAbort = vm.runInNewContext(
         'Object.assign(new Error("vm abort"), { name: "AbortError" })',
       )
-      assert.equal(GError.from(foreignAbort).code, Code.Cancelled)
+      const normalizedForeignAbort = GError.from(foreignAbort)
+      assert.equal(normalizedForeignAbort.code, Code.Cancelled)
+      const serializedForeignAbort = normalizedForeignAbort.toJSON({ diagnostics: 'include' })
+      assert.equal(serializedForeignAbort.cause?.kind, 'error')
+      if (serializedForeignAbort.cause?.kind === 'error') {
+        assert.equal(serializedForeignAbort.cause.error.diagnostics?.name, 'AbortError')
+      }
       const foreignTimeout = vm.runInNewContext(
         'Object.assign(new Error("vm timeout"), { name: "TimeoutError" })',
       )
       assert.equal(GError.from(foreignTimeout).code, Code.DeadlineExceeded)
     }
+
+    // AggregateError uses intrinsic array iteration so custom [Symbol.iterator] on .errors cannot substitute members
+    const customArr = [new Error('actual')]
+    Object.defineProperty(customArr, Symbol.iterator, {
+      value: function* () {
+        yield new Error('substitute')
+      },
+    })
+    const aggWithCustomIter = new AggregateError([], 'agg')
+    Object.defineProperty(aggWithCustomIter, 'errors', { value: customArr })
+    assert.equal(GError.from(aggWithCustomIter).errors?.[0]?.message, 'actual')
 
     // Other DOMException names stay Unknown
     assert.equal(GError.from(new DOMException('missing', 'NotFoundError')).code, Code.Unknown)

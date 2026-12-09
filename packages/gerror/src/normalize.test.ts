@@ -292,5 +292,32 @@ describe('GError.from()', () => {
     assert.equal(nestedToJsonCalled, false)
     assert.equal(bridgedNestedHook.code, Code.Unknown)
     assert.equal(bridgedNestedHook.cause, nestedHookErr)
+
+    // Indexed getter on a foreign snapshot array is never invoked and falls back cleanly
+    let indexedGetterCalls = 0
+    const getterArr: unknown[] = []
+    Object.defineProperty(getterArr, '0', {
+      enumerable: true,
+      get() {
+        indexedGetterCalls += 1
+        return 1
+      },
+    })
+    class IndexedGetterError extends Error {
+      toJSON() {
+        return {
+          version: 1,
+          code: Code.NotFound,
+          message: 'indexed-getter',
+          details: [],
+          cause: { kind: 'value', value: getterArr },
+        }
+      }
+    }
+    const indexedGetterErr = new IndexedGetterError('indexed-getter')
+    const bridgedIndexedGetter = GError.from(indexedGetterErr)
+    assert.equal(indexedGetterCalls, 0)
+    assert.equal(bridgedIndexedGetter.code, Code.Unknown)
+    assert.equal(bridgedIndexedGetter.cause, indexedGetterErr)
   })
 })

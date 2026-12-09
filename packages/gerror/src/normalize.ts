@@ -255,6 +255,10 @@ function cloneForeignJsonSnapshot(
   },
   maxCloneDepth = maxGErrorDepth * 8 + 16,
 ): unknown {
+  cloneBudget.remainingNodes -= 1
+  if (cloneBudget.remainingNodes < 0) {
+    throw new RangeError('Bridged GErrorJSON snapshot exceeds clone node limit')
+  }
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return value
   }
@@ -273,19 +277,22 @@ function cloneForeignJsonSnapshot(
   if (depth > maxCloneDepth) {
     throw new RangeError('Bridged GErrorJSON snapshot exceeds clone depth limit')
   }
-  cloneBudget.remainingNodes -= 1
-  if (cloneBudget.remainingNodes < 0) {
-    throw new RangeError('Bridged GErrorJSON snapshot exceeds clone node limit')
-  }
 
   activePath.add(value)
   try {
     if (Array.isArray(value)) {
+      if (value.length > cloneBudget.remainingNodes) {
+        throw new RangeError('Bridged GErrorJSON array exceeds clone node limit')
+      }
       const out: unknown[] = []
       for (let i = 0; i < value.length; i += 1) {
+        const desc = Object.getOwnPropertyDescriptor(value, String(i))
+        if (desc === undefined || !('value' in desc)) {
+          throw new TypeError('Sparse or accessor array entry in bridged GErrorJSON snapshot')
+        }
         out.push(
           cloneForeignJsonSnapshot(
-            value[i],
+            desc.value,
             maxGErrorNodes,
             maxGErrorDepth,
             activePath,

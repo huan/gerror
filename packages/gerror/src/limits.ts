@@ -95,15 +95,16 @@ function resolveLimit (
   defaultValue: number,
   hardCap: number,
   name: string,
+  optionGroup = 'SerializationOptions',
 ): number {
   if (value === undefined) {
     return defaultValue
   }
   if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
-    throw new TypeError(`SerializationOptions.${name} must be a finite integer`)
+    throw new TypeError(`${optionGroup}.${name} must be a finite integer`)
   }
   if (value <= 0) {
-    throw new RangeError(`SerializationOptions.${name} must be a positive integer`)
+    throw new RangeError(`${optionGroup}.${name} must be a positive integer`)
   }
   return Math.min(value, hardCap)
 }
@@ -131,9 +132,27 @@ export function resolveValidationPolicy (
     throw new TypeError('ValidationOptions must be an object')
   }
   return {
-    maxDepth: resolveLimit(options.maxDepth, DEFAULT_MAX_DEPTH, HARD_CAP_MAX_DEPTH, 'maxDepth'),
-    maxNodes: resolveLimit(options.maxNodes, DEFAULT_MAX_NODES, HARD_CAP_MAX_NODES, 'maxNodes'),
-    maxBytes: resolveLimit(options.maxBytes, DEFAULT_MAX_BYTES, HARD_CAP_MAX_BYTES, 'maxBytes'),
+    maxDepth: resolveLimit(
+      options.maxDepth,
+      DEFAULT_MAX_DEPTH,
+      HARD_CAP_MAX_DEPTH,
+      'maxDepth',
+      'ValidationOptions',
+    ),
+    maxNodes: resolveLimit(
+      options.maxNodes,
+      DEFAULT_MAX_NODES,
+      HARD_CAP_MAX_NODES,
+      'maxNodes',
+      'ValidationOptions',
+    ),
+    maxBytes: resolveLimit(
+      options.maxBytes,
+      DEFAULT_MAX_BYTES,
+      HARD_CAP_MAX_BYTES,
+      'maxBytes',
+      'ValidationOptions',
+    ),
   }
 }
 

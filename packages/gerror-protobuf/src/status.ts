@@ -460,14 +460,25 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
     overflow: options?.overflow === undefined ? 'degrade' : options.overflow,
     cause: options?.cause === undefined ? 'redact' : options.cause,
   }
-  const gerror = GError.isGError(error)
-    ? error
-    : GError.fromData({
-        version: 1,
-        code: Code.Internal,
-        message: 'internal error',
-        details: [],
-      })
+  let gerror: GError
+  if (GError.isGError(error)) {
+    gerror = error
+  } else {
+    gerror = GError.fromData({
+      version: 1,
+      code: Code.Internal,
+      message: 'internal error',
+      details: [],
+    })
+    // Shadow any inherited Error.prototype / GError.prototype cause so
+    // non-GError wire fallbacks remain strictly zero-detail under any policy.
+    Object.defineProperty(gerror, 'cause', {
+      value: undefined,
+      writable: true,
+      enumerable: false,
+      configurable: true,
+    })
+  }
   const data = gerror.toData(effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)
   try {

@@ -14,7 +14,13 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "none",
+      "preset": "recommended",
+      "complexity": {
+        "useLiteralKeys": "off"
+      },
+      "style": {
+        "noNonNullAssertion": "off"
+      },
       "correctness": {
         "noConstantCondition": "error",
         "noGlobalObjectCalls": "error",

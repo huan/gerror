@@ -11,6 +11,8 @@ import { describe, it } from 'node:test'
 import { chromium } from 'playwright'
 
 const GERROR_DIST = resolve('packages/gerror/dist')
+const PROTO_DIST = resolve('packages/gerror-protobuf/dist')
+const BUFBUILD_ESM = resolve('node_modules/@bufbuild/protobuf/dist/esm')
 
 describe('Chromium browser compatibility', () => {
   it('executes gerror ESM in real headless Chromium', async (t) => {
@@ -20,12 +22,35 @@ describe('Chromium browser compatibility', () => {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
         res.end(`<!doctype html>
 <html>
+  <head>
+    <script type="importmap">
+      {
+        "imports": {
+          "gerror": "/dist/mod.js",
+          "gerror-protobuf": "/proto-dist/mod.js",
+          "@bufbuild/protobuf": "/bufbuild/index.js",
+          "@bufbuild/protobuf/wkt": "/bufbuild/wkt/index.js",
+          "@bufbuild/protobuf/codegenv2": "/bufbuild/codegenv2/index.js",
+          "@bufbuild/protobuf/wire": "/bufbuild/wire/index.js",
+          "@bufbuild/protobuf/reflect": "/bufbuild/reflect/index.js"
+        }
+      }
+    </script>
+  </head>
   <body>
     <script type="module">
-      import { Code, GError } from '/dist/mod.js'
+      import { fromBinary, toBinary } from '@bufbuild/protobuf'
+      import { Code, GError } from 'gerror'
+      import { ErrorInfoSchema, fromStatus, packDetail, StatusSchema, toStatus, unpackDetail } from 'gerror-protobuf'
       try {
+        const detail = packDetail(ErrorInfoSchema, {
+          domain: 'wechaty.dev',
+          reason: 'BROWSER_TEST',
+          metadata: { runtime: 'chromium' },
+        })
         const err = new GError('browser failure', {
           code: Code.NotFound,
+          details: [detail],
           cause: { item: 'contact-1' },
         })
         if (!(err instanceof Error) || !(err instanceof GError)) {
@@ -42,11 +67,16 @@ describe('Chromium browser compatibility', () => {
         if (restored.code !== Code.NotFound || restored.message !== 'browser failure') {
           throw new Error('round-trip mismatch')
         }
+        const status = toStatus(restored)
+        const fromProto = fromStatus(fromBinary(StatusSchema, toBinary(StatusSchema, status)))
+        if (fromProto.code !== Code.NotFound || unpackDetail(fromProto.details[0], ErrorInfoSchema)?.reason !== 'BROWSER_TEST') {
+          throw new Error('protobuf browser round-trip mismatch')
+        }
         const normalized = GError.from(new AggregateError([new Error('a')], 'agg'))
         if (normalized.toData().errors?.length !== 1) {
           throw new Error('aggregate mismatch')
         }
-        window.__GERROR_RESULT__ = { ok: true, code: restored.code }
+        window.__GERROR_RESULT__ = { ok: true, code: fromProto.code }
       } catch (e) {
         window.__GERROR_RESULT__ = { ok: false, error: String(e) }
       }
@@ -58,6 +88,20 @@ describe('Chromium browser compatibility', () => {
 
       if (urlPath.startsWith('/dist/') && urlPath.endsWith('.js')) {
         const filePath = join(GERROR_DIST, urlPath.slice('/dist/'.length))
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
+        res.end(readFileSync(filePath))
+        return
+      }
+
+      if (urlPath.startsWith('/proto-dist/') && urlPath.endsWith('.js')) {
+        const filePath = join(PROTO_DIST, urlPath.slice('/proto-dist/'.length))
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
+        res.end(readFileSync(filePath))
+        return
+      }
+
+      if (urlPath.startsWith('/bufbuild/') && urlPath.endsWith('.js')) {
+        const filePath = join(BUFBUILD_ESM, urlPath.slice('/bufbuild/'.length))
         res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
         res.end(readFileSync(filePath))
         return

@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import grpc_tools
 import jsonschema
 from google.protobuf import any_pb2, duration_pb2
 from google.rpc import error_details_pb2, status_pb2
@@ -21,10 +22,14 @@ SCHEMA_PATH = REPO_ROOT / "packages" / "gerror" / "schema" / "gerror-json.v1.jso
 
 
 def load_error_context_pb2(gen_dir: Path):
+    grpc_proto_dir = Path(grpc_tools.__file__).resolve().parent / "_proto"
+    site_packages_dir = Path(status_pb2.__file__).resolve().parents[2]
     rc = protoc.main(
         [
             "grpc_tools.protoc",
             f"-I{PROTO_DIR}",
+            f"-I{site_packages_dir}",
+            f"-I{grpc_proto_dir}",
             f"--python_out={gen_dir}",
             str(PROTO_DIR / "gerror" / "v1" / "error_context.proto"),
         ]

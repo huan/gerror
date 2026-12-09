@@ -167,7 +167,10 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     const unalignedStackErr = new Error('utf8-unaligned')
     unalignedStackErr.stack = `${'a'.repeat(16_382)}中`
     const gUnaligned = GError.from(unalignedStackErr).toData({ diagnostics: 'include' })
-    assert.equal(gUnaligned.diagnostics?.stack?.length, 16_382)
+    assert.equal(gUnaligned.cause?.kind, 'error')
+    if (gUnaligned.cause?.kind === 'error') {
+      assert.equal(gUnaligned.cause.error.diagnostics?.stack?.length, 16_382)
+    }
   })
 
   it('rejects oversized details, invalid detailPolicy returns, and cyclic/oversized aggregates', () => {
@@ -221,8 +224,11 @@ describe('GError serialization (toData / toJSON / stringify)', () => {
     const noStack = new Error('no-stack')
     noStack.stack = undefined
     const noStackData = GError.from(noStack).toData({ diagnostics: 'include' })
-    assert.equal(noStackData.diagnostics?.name, 'Error')
-    assert.equal(noStackData.diagnostics?.stack, undefined)
+    assert.equal(noStackData.cause?.kind, 'error')
+    if (noStackData.cause?.kind === 'error') {
+      assert.equal(noStackData.cause.error.diagnostics?.name, 'Error')
+      assert.equal(noStackData.cause.error.diagnostics?.stack, undefined)
+    }
 
     // Mutating returned toData() snapshot does not affect subsequent calls
     const source = new GError('isolated', {

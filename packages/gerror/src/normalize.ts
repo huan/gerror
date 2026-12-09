@@ -195,6 +195,10 @@ export function normalizeToGError<T extends Error>(
       message = 'Unknown error (object)'
     }
 
+    if (isNativeError(value) && !isAggregateErrorInstance(value)) {
+      return createGError(message, { code: Code.Unknown, cause: value })
+    }
+
     const diagnostics = extractDiagnostics(value)
 
     let hasCause = false

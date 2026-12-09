@@ -62,6 +62,14 @@ describe('GError', () => {
     })
     assert.equal(Object.isFrozen(err.details), true)
     assert.equal(Object.isFrozen(err.details[0]), true)
+    assert.equal(Object.getOwnPropertyDescriptor(err, 'code')?.writable, false)
+    assert.equal(Object.getOwnPropertyDescriptor(err, 'details')?.writable, false)
+    assert.throws(() => {
+      ;(err as { code: Code }).code = Code.Internal
+    }, TypeError)
+    assert.throws(() => {
+      ;(err as { details: unknown[] }).details = []
+    }, TypeError)
   })
 
   it('rejects malformed options.details', () => {
@@ -71,6 +79,11 @@ describe('GError', () => {
       () => new GError('bad', { details: [{ typeUrl: 123, value: 'a' }] as never }),
       TypeError,
     )
+    assert.throws(
+      () => new GError('bad', { details: [{ typeUrl: 'a', value: 'bad!' }] }),
+      TypeError,
+    )
+    assert.throws(() => new GError('bad', { details: [{ typeUrl: 'a', value: 'AQ' }] }), TypeError)
   })
 
   it('uses unforgeable private branding in GError.isGError()', () => {

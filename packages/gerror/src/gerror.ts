@@ -17,7 +17,7 @@ import type {
   ValidationOptions,
 } from './data.ts'
 import { deserializeGError } from './deserialize.ts'
-import { HARD_CAP_MAX_BYTES } from './limits.ts'
+import { HARD_CAP_MAX_BYTES, validateStandardBase64 } from './limits.ts'
 import { getGErrorMetadata, markGErrorInstance } from './metadata.ts'
 import { normalizeToGError } from './normalize.ts'
 import { serializeGError } from './serialize.ts'
@@ -45,6 +45,7 @@ function copyDetails(details: readonly ErrorDetail[] | undefined): readonly Erro
     ) {
       throw new TypeError('Each GError detail must have string typeUrl and value')
     }
+    validateStandardBase64(item.value)
     copied.push(
       Object.freeze({
         typeUrl: item.typeUrl,
@@ -89,6 +90,8 @@ export class GError extends Error {
 
     this.code = options?.code === undefined ? Code.Unknown : assertCode(options.code)
     this.details = copyDetails(options?.details)
+    Object.defineProperty(this, 'code', { writable: false, configurable: false })
+    Object.defineProperty(this, 'details', { writable: false, configurable: false })
     markGErrorInstance(this)
   }
 

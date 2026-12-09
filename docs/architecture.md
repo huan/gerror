@@ -25,7 +25,7 @@ Native Error ──(GError.from)──▶ GError (runtime) ◀──(toJSON / fr
    | `GErrorJSON` Field | Protobuf Wire Location | Notes |
    |---|---|---|
    | `code` | `google.rpc.Status.code` | Canonical `1..16`; incoming `0` (`OK`) throws `TypeError`, unknown nonzero maps to `Code.Unknown` + `original_rpc_code`. |
-   | `message` | `google.rpc.Status.message` | UTF-8 capped (`8192` bytes by default). |
+   | `message` | `google.rpc.Status.message` | UTF-8 capped (`8192` bytes). |
    | `details[]` | `google.rpc.Status.details[]` (`google.protobuf.Any`) | Standard `google.rpc.*` details and opaque third-party `Any` bytes pass through untouched. |
    | `diagnostics.stack` | `google.rpc.DebugInfo` (`detail: "gerror.v1.stack"`) | Reuses Google's standard `DebugInfo` (at most one tagged entry per node). |
    | `diagnostics.name` | `ErrorContext.name` | Omitted unless `{ diagnostics: 'include' }`. |
@@ -53,10 +53,10 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 |---|---|---|---|
 | `new GError(msg, opts)` | — | N/A | `TypeError` (invalid `code` / `0` / `details`) |
 | `err.toJSON(opts?)` | `'degrade'` | Degrades to minimal envelope (throws `RangeError` with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
-| `toStatus(err, opts?)` | `'degrade'` | Maps non-`GError` inputs to `Internal` / `'internal error'`; degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` / caller error propagates |
+| `toStatus(err, opts?)` | `'degrade'` | Maps non-`GError` inputs to `Internal` / `'internal error'`; degrades to minimal `Status` (throws `RangeError` only with `{ overflow: 'throw' }` or tiny `maxBytes`) | `TypeError` (manual `ErrorContext` or `gerror.v1.stack` `DebugInfo`) / caller error propagates |
 | `toConnectError(err, opts?)` | `'degrade'` | Degrades via `toStatus()` (maps non-`GError`/non-`ConnectError` inputs to `Internal` / `'internal error'` with local `cause`; relays existing `ConnectError` wire state only, using `onInvalid: 'fallback'` under `'degrade'`; throws `TypeError`/`RangeError` under `{ overflow: 'throw' }`) | `TypeError` / caller error propagates |
 | `GError.fromJSON(input, opts?)` | strict | Always throws `RangeError` | `TypeError` (schema/Base64/keys) or `SyntaxError` (invalid JSON string) |
-| `fromStatus(status, opts?)` | strict | Always throws `RangeError` | `TypeError` (`code === 0`, duplicate `ErrorContext`) |
+| `fromStatus(status, opts?)` | strict | Always throws `RangeError` | `TypeError` (`code === 0`, duplicate `ErrorContext` or `gerror.v1.stack` `DebugInfo`) |
 | `fromConnectError(err, opts?)` | strict (`'throw'`) | Always throws `RangeError` (or bounded `GError` with `details: []` under `{ onInvalid: 'fallback' }`) | `TypeError` (non-`ConnectError`, invalid options, or caller getter error) |
 
-> **Note on degraded minimal envelopes (loss-marking scope):** Only `cause` receives an explicit `omitted` marker (`{ kind: 'omitted', reason: 'size-limit' }`). When `overflow: 'degrade'` triggers, the emitted `GErrorJSON` preserves `version: 1` and `code`, sets `details: []`, drops `details`, `diagnostics`, and aggregate `errors` without markers (pass `{ overflow: 'throw' }` for durable writes), fits `message` to `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (appending `'…'` only if truncated), and preserves any existing `omittedCause`.
+> **Note on degraded minimal envelopes (loss-marking scope):** Only `cause` receives an explicit `omitted` marker. When `overflow: 'degrade'` triggers, the emitted `GErrorJSON` preserves `version: 1` and `code`, sets `details: []`, drops `diagnostics` and aggregate `errors` without markers (pass `{ overflow: 'throw' }` for durable writes), fits `message` to `DEFAULT_MAX_MESSAGE_BYTES` and `maxBytes` (appending `'…'` only if truncated), and preserves any existing `omittedCause` (or emits `{ kind: 'omitted', reason: 'size-limit' }` only if a cause was present).

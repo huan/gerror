@@ -206,6 +206,28 @@ describe('gerror-protobuf', () => {
     )
     assert.equal(multiAppDebug.details.length, 2)
 
+    // toStatus() reserves gerror.v1.stack DebugInfo on send (both omit and include modes),
+    // while ordinary untagged DebugInfo round-trips cleanly in both modes
+    const manualTaggedErr = new GError('manual tagged stack', {
+      code: Code.Internal,
+      details: [
+        packDetail(DebugInfoSchema, { detail: 'gerror.v1.stack', stackEntries: ['spoof:1'] }),
+      ],
+    })
+    assert.throws(() => toStatus(manualTaggedErr), TypeError)
+    assert.throws(() => toStatus(manualTaggedErr, { diagnostics: 'include' }), TypeError)
+
+    const ordinaryDebug = packDetail(DebugInfoSchema, {
+      detail: 'app-trace',
+      stackEntries: ['handler:10'],
+    })
+    const ordinaryErr = new GError('ordinary debug', {
+      code: Code.Internal,
+      details: [ordinaryDebug, ordinaryDebug],
+    })
+    assert.equal(fromStatus(toStatus(ordinaryErr)).details.length, 2)
+    assert.equal(fromStatus(toStatus(ordinaryErr, { diagnostics: 'include' })).details.length, 2)
+
     assert.throws(
       () =>
         toStatus(

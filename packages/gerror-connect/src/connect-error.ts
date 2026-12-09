@@ -7,7 +7,7 @@
  * `metadata` (`Headers`) isolated from error details.
  */
 
-import { create, type DescMessage, toBinary } from '@bufbuild/protobuf'
+import { create, type DescMessage, type Registry, toBinary } from '@bufbuild/protobuf'
 import { type Any, AnySchema, anyUnpack } from '@bufbuild/protobuf/wkt'
 import { type Code as ConnectCode, ConnectError } from '@connectrpc/connect'
 import { GError, type SerializationOptions } from 'gerror'
@@ -34,27 +34,32 @@ function typeUrlFromName (typeName: string): string {
   return typeName.includes('/') ? typeName : `type.googleapis.com/${typeName}`
 }
 
+export interface ConnectErrorOptions extends SerializationOptions {
+  readonly registry?: Registry
+}
+
 /**
  * Converts any `unknown` error into a `ConnectError` using `toStatus()`.
  *
- * Known Protobuf detail schemas registered in `createGErrorRegistry()`
- * (including `gerror.v1.ErrorContext` and standard `google.rpc.*` details)
- * are unpacked into ConnectRPC `OutgoingDetail` entries. Unknown `Any` details
- * without a schema cannot be passed as `ConnectError` `OutgoingDetail`s in
- * ConnectRPC v2 and are omitted here (use `gerror-protobuf` `toStatus()` for
- * opaque unknown-detail forwarding).
+ * Known Protobuf detail schemas registered in `options.registry` (defaults to
+ * `createGErrorRegistry()`, including `gerror.v1.ErrorContext` and standard
+ * `google.rpc.*` details) are unpacked into ConnectRPC `OutgoingDetail` entries.
+ * Unknown `Any` details without a schema cannot be passed as `ConnectError`
+ * `OutgoingDetail`s in ConnectRPC v2 and are omitted here (use `gerror-protobuf`
+ * `toStatus()` for opaque unknown-detail forwarding).
  */
 export function toConnectError (
   error: unknown,
-  options?: SerializationOptions,
+  options?: ConnectErrorOptions,
 ): ConnectError {
   const gerror = error instanceof ConnectError ? fromConnectError(error) : GError.from(error)
   const status = toStatus(gerror, options)
+  const registry = options?.registry ?? defaultRegistry
   const outgoingDetails: OutgoingDetail[] = []
 
   for (const any of status.details) {
     const typeName = typeNameFromUrl(any.typeUrl)
-    const desc = defaultRegistry.getMessage(typeName)
+    const desc = registry.getMessage(typeName)
     if (desc !== undefined) {
       const unpacked = anyUnpack(any, desc)
       if (unpacked !== undefined) {

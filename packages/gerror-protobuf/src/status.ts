@@ -40,15 +40,22 @@ import { type Status, StatusSchema } from './generated/google/rpc/status_pb.ts'
 const MAX_DEPTH = 8
 const MAX_NODES = 128
 const MAX_MESSAGE_BYTES = 8192
+const MAX_STACK_BYTES = 16_384
 const MAX_DETAILS = 32
 const MAX_DETAIL_BYTES = 16_384
 const MAX_TYPE_URL_BYTES = 512
 const MAX_ERRORS = 32
 const MAX_BYTES = 65_536
+const MAX_INT32 = 2_147_483_647
+const MIN_INT32 = -2_147_483_648
 const textEncoder = new TextEncoder()
 
 function utf8Bytes (value: string): number {
   return textEncoder.encode(value).byteLength
+}
+
+function isInt32 (value: number): boolean {
+  return Number.isInteger(value) && value >= MIN_INT32 && value <= MAX_INT32
 }
 
 const REASON_TO_PROTO: Record<
@@ -76,7 +83,15 @@ function isCanonicalCode (value: number): value is Code {
   return Number.isInteger(value) && value >= 1 && value <= 16
 }
 
-function encodeStatusNode (data: GErrorData, depth: number): Status {
+function encodeStatusNode (
+  data: GErrorData,
+  depth: number,
+  budget: { remainingNodes: number },
+): Status {
+  budget.remainingNodes -= 1
+  if (budget.remainingNodes < 0) {
+    throw new RangeError(`Status encoding exceeds maximum node budget (${MAX_NODES})`)
+  }
   if (depth > MAX_DEPTH) {
     throw new RangeError(`Status encoding exceeds maximum depth (${MAX_DEPTH})`)
   }
@@ -100,7 +115,14 @@ function encodeStatusNode (data: GErrorData, depth: number): Status {
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
       throw new TypeError('GErrorData.details must not manually include gerror.v1.ErrorContext')
     }
-    return detailToAny(detail)
+    if (utf8Bytes(detail.typeUrl) > MAX_TYPE_URL_BYTES) {
+      throw new RangeError(`ErrorDetail.typeUrl exceeds ${MAX_TYPE_URL_BYTES} UTF-8 bytes`)
+    }
+    const any = detailToAny(detail)
+    if (any.value.byteLength > MAX_DETAIL_BYTES) {
+      throw new RangeError(`ErrorDetail decoded value exceeds ${MAX_DETAIL_BYTES} bytes`)
+    }
+    return any
   })
 
   if (data.diagnostics?.stack !== undefined) {
@@ -118,12 +140,6 @@ function encodeStatusNode (data: GErrorData, depth: number): Status {
     ctx.name = data.diagnostics.name
     hasContext = true
   }
-const MAX_INT32 = 2_147_483_647
-const MIN_INT32 = -2_147_483_648
-
-function isInt32 (value: number): boolean {
-  return Number.isInteger(value) && value >= MIN_INT32 && value <= MAX_INT32
-}
 
   if (data.diagnostics?.originalCode !== undefined) {
     if (typeof data.diagnostics.originalCode === 'number' && isInt32(data.diagnostics.originalCode)) {
@@ -139,7 +155,7 @@ function isInt32 (value: number): boolean {
     if (data.cause.kind === 'error') {
       ctx.cause = {
         case: 'errorCause',
-        value: encodeStatusNode(data.cause.error, depth + 1),
+        value: encodeStatusNode(data.cause.error, depth + 1, budget),
       }
     } else if (data.cause.kind === 'value') {
       ctx.cause = {
@@ -158,7 +174,7 @@ function isInt32 (value: number): boolean {
 
   if (data.errors !== undefined && data.errors.length > 0) {
     hasContext = true
-    ctx.errors = data.errors.map((member) => encodeStatusNode(member, depth + 1))
+    ctx.errors = data.errors.map((member) => encodeStatusNode(member, depth + 1, budget))
   }
 
   if (hasContext) {
@@ -230,7 +246,11 @@ function decodeStatusNode (
     if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
       const unpacked = anyUnpack(any, DebugInfoSchema)
       if (unpacked !== undefined && unpacked.detail === GERROR_STACK_DETAIL_TAG) {
-        stackFromDebugInfo = unpacked.stackEntries.join('\n')
+        const joined = unpacked.stackEntries.join('\n')
+        if (utf8Bytes(joined) > MAX_STACK_BYTES) {
+          throw new RangeError(`DebugInfo stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`)
+        }
+        stackFromDebugInfo = joined
         continue
       }
     }
@@ -308,7 +328,7 @@ function decodeStatusNode (
  * Converts a canonical `GErrorData` snapshot into a `google.rpc.Status` message.
  */
 export function dataToStatus (data: GErrorData): Status {
-  return encodeStatusNode(data, 0)
+  return encodeStatusNode(data, 0, { remainingNodes: MAX_NODES })
 }
 
 /**

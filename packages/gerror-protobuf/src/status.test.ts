@@ -16,10 +16,12 @@ import {
   ErrorContextSchema,
   ErrorInfoSchema,
   fromStatus,
+  packDetail,
   RetryInfoSchema,
   StatusSchema,
   statusToData,
   toStatus,
+  unpackDetail,
 } from './mod.ts'
 
 describe('gerror-protobuf', () => {
@@ -394,5 +396,73 @@ describe('gerror-protobuf', () => {
       cause: { kind: 'value', value: { ok: true } },
     })
     assert.equal(statusToData(fullDetailsStatus).details.length, 32)
+  })
+
+  it('packs and unpacks typed details via packDetail() / unpackDetail() and enforces encode budgets', () => {
+    const packed = packDetail(ErrorInfoSchema, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(packed.typeUrl, `type.googleapis.com/${ErrorInfoSchema.typeName}`)
+    const unpacked = unpackDetail(packed, ErrorInfoSchema)
+    assert.equal(unpacked?.domain, 'wechaty.dev')
+    assert.equal(unpacked?.reason, 'PUPPET_NOT_READY')
+    assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)
+
+    // Oversized DebugInfo stack rejected by statusToData()
+    const hugeDebugStatus = create(StatusSchema, {
+      code: Code.Internal,
+      message: 'huge stack',
+      details: [
+        anyPack(
+          DebugInfoSchema,
+          create(DebugInfoSchema, {
+            detail: 'gerror.v1.stack',
+            stackEntries: ['s'.repeat(16_385)],
+          }),
+        ),
+      ],
+    })
+    assert.throws(() => statusToData(hugeDebugStatus), RangeError)
+
+    // Oversized typeUrl / detail bytes / node budget rejected by dataToStatus()
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.Unknown,
+          message: 'bad url',
+          details: [{ typeUrl: 'a'.repeat(513), value: '' }],
+        }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        dataToStatus({
+          version: 1,
+          code: Code.Unknown,
+          message: 'huge detail',
+          details: [{ typeUrl: 'type.googleapis.com/acme.v1.Big', value: 'AAAA'.repeat(5500) }],
+        }),
+      RangeError,
+    )
+    let deepCause: GErrorData = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
+    for (let i = 0; i < 4; i += 1) {
+      deepCause = {
+        version: 1,
+        code: Code.Unknown,
+        message: `n-${i}`,
+        details: [],
+        errors: Array.from({ length: 32 }, () => ({
+          version: 1,
+          code: Code.Unknown,
+          message: 'm',
+          details: [],
+        })),
+        cause: { kind: 'error', error: deepCause },
+      }
+    }
+    assert.throws(() => dataToStatus(deepCause), RangeError)
   })
 })

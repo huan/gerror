@@ -9,7 +9,7 @@ import { create, toBinary } from '@bufbuild/protobuf'
 import { file_google_protobuf_empty } from '@bufbuild/protobuf/wkt'
 import { Code as ConnectCode, ConnectError, createClient, createRouterTransport } from '@connectrpc/connect'
 import { Code, GError } from 'gerror'
-import { ErrorInfoSchema, fromStatus, RetryInfoSchema, StatusSchema, toStatus } from 'gerror-protobuf'
+import { createGErrorRegistry, ErrorInfoSchema, fromStatus, RetryInfoSchema, StatusSchema, toStatus } from 'gerror-protobuf'
 
 import { fromConnectError, toConnectError } from './mod.ts'
 
@@ -208,5 +208,14 @@ describe('gerror-connect', () => {
     const restoredAgg = fromConnectError(aggConnect)
     assert.equal(restoredAgg.toData().errors?.length, 1)
     assert.equal((restoredAgg.cause as GError).message, 'local agg cause')
+  })
+
+  it('supports passing a custom Registry in toConnectError() options', () => {
+    const customRegistry = createGErrorRegistry()
+    const err = new GError('custom registry', { code: Code.InvalidArgument })
+    const connectErr = toConnectError(err, { registry: customRegistry })
+    const restored = fromConnectError(connectErr)
+    assert.equal(restored.code, Code.InvalidArgument)
+    assert.equal(restored.message, 'custom registry')
   })
 })

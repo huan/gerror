@@ -6,7 +6,14 @@
  * and bounded `JsonValue` <-> `google.protobuf.Value` conversion.
  */
 
-import { create } from '@bufbuild/protobuf'
+import {
+  create,
+  type DescMessage,
+  fromBinary,
+  type MessageInitShape,
+  type MessageShape,
+  toBinary,
+} from '@bufbuild/protobuf'
 import {
   type Any,
   AnySchema,
@@ -111,6 +118,35 @@ export function anyToDetail (any: Any): ErrorDetail {
     typeUrl: any.typeUrl,
     value: bytesToBase64(any.value),
   }
+}
+
+/**
+ * Packs a Protobuf-ES v2 message into a canonical `ErrorDetail` (`typeUrl` +
+ * RFC 4648 standard Base64 `value`).
+ */
+export function packDetail<Desc extends DescMessage> (
+  schema: Desc,
+  value: MessageInitShape<Desc>,
+): ErrorDetail {
+  const msg = create(schema, value)
+  return {
+    typeUrl: `type.googleapis.com/${schema.typeName}`,
+    value: bytesToBase64(toBinary(schema, msg)),
+  }
+}
+
+/**
+ * Unpacks a canonical `ErrorDetail` into a Protobuf-ES v2 message when
+ * `detail.typeUrl` matches `schema`. Returns `undefined` otherwise.
+ */
+export function unpackDetail<Desc extends DescMessage> (
+  detail: ErrorDetail,
+  schema: Desc,
+): MessageShape<Desc> | undefined {
+  if (detail.typeUrl !== `type.googleapis.com/${schema.typeName}`) {
+    return undefined
+  }
+  return fromBinary(schema, base64ToBytes(detail.value))
 }
 
 /**

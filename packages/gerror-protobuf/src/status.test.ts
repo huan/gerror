@@ -649,18 +649,32 @@ describe('gerror-protobuf', () => {
       reason: 'size-limit',
     })
 
-    // Subclass overriding toJSON() cannot bypass encoder version/code validation
-    class BadCodeSubclass extends GError {
+    // Subclass overriding toJSON() cannot drop RPC redaction or budget options
+    class ZeroArgToJsonSubclass extends GError {
       override toJSON() {
-        return { version: 1 as const, code: 0 as never, message: 'ok', details: [] }
+        return super.toJSON()
       }
     }
-    class BadVersionSubclass extends GError {
-      override toJSON() {
-        return { version: 2 as never, code: Code.Internal, message: 'v2', details: [] }
-      }
+    const subWithSecret = new ZeroArgToJsonSubclass('sub outer', {
+      code: Code.Internal,
+      cause: new GError('secret-inner'),
+    })
+    assert.deepEqual(fromStatus(toStatus(subWithSecret)).toJSON().cause, {
+      kind: 'omitted',
+      reason: 'redacted',
+    })
+    const strictOneNode = { cause: 'include' as const, maxNodes: 1, overflow: 'throw' as const }
+    const oneNodeStatus = toStatus(subWithSecret, strictOneNode)
+    const oneNodeRestored = fromStatus(oneNodeStatus, strictOneNode)
+    assert.deepEqual(oneNodeRestored.toJSON().cause, {
+      kind: 'omitted',
+      reason: 'size-limit',
+    })
+
+    // Subclass overriding code to 0 is rejected by GError.prototype.toJSON
+    class BadCodeFieldSubclass extends GError {
+      override code = 0 as never
     }
-    assert.throws(() => toStatus(new BadCodeSubclass('x')), TypeError)
-    assert.throws(() => toStatus(new BadVersionSubclass('x')), TypeError)
+    assert.throws(() => toStatus(new BadCodeFieldSubclass('x')), TypeError)
   })
 })

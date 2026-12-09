@@ -228,7 +228,7 @@ function fromConnectErrorInternal(
   }
 
   if (includeLocalCause) {
-    const data = gerror.toJSON({ diagnostics: 'include', overflow: 'throw' })
+    const data = GError.prototype.toJSON.call(gerror, { diagnostics: 'include', overflow: 'throw' })
     if (data.cause === undefined) {
       const localCause = error.cause
       if (localCause !== undefined) {
@@ -239,7 +239,9 @@ function fromConnectErrorInternal(
             cause: localCause,
           })
         }
-        const causeData = GError.from(localCause).toJSON({ diagnostics: 'include' })
+        const causeData = GError.prototype.toJSON.call(GError.from(localCause), {
+          diagnostics: 'include',
+        })
         return GError.fromJSON({
           ...data,
           cause: { kind: 'error', error: causeData },

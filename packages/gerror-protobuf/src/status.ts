@@ -135,12 +135,6 @@ function isCanonicalCode(value: number): value is Code {
 }
 
 function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
-  if (data.version !== 1) {
-    throw new TypeError(`Unsupported GErrorJSON version: ${String(data.version)}`)
-  }
-  if (!isCanonicalCode(data.code)) {
-    throw new TypeError(`Invalid GErrorJSON code: ${String(data.code)}`)
-  }
   const details = data.details.map((detail) => {
     if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
       throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
@@ -443,7 +437,7 @@ export function toStatus(error: unknown, options?: SerializationOptions): Status
       configurable: true,
     })
   }
-  const data = gerror.toJSON(effectiveOptions)
+  const data = GError.prototype.toJSON.call(gerror, effectiveOptions)
   const budget = createStatusBudget(effectiveOptions)
   try {
     return encodeStatusWithBudget(data, budget)

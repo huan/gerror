@@ -47,7 +47,7 @@
     "gerror",
     "serialization"
   ],
-  "author": "Huan LI <zixia@zixia.net>",
+  "author": "Huan Li <huan@chatie.io>",
   "license": "Apache-2.0",
   "bugs": {
     "url": "https://github.com/huan/gerror/issues"

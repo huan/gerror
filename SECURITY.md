@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability in `gerror`, `gerror-protobuf`, or `gerror-connect` (such as resource-budget bypasses, prototype pollution, or unintended diagnostic disclosure), please report it privately via [GitHub Security Advisories](https://github.com/huan/gerror/security/advisories/new) or email `zixia@zixia.net`.
+If you discover a security vulnerability in `gerror`, `gerror-protobuf`, or `gerror-connect` (such as resource-budget bypasses, prototype pollution, or unintended diagnostic disclosure), please report it privately via [GitHub Security Advisories](https://github.com/huan/gerror/security/advisories/new) or email `huan@chatie.io`.
 
 Please do not open a public GitHub issue for undisclosed security vulnerabilities.
 

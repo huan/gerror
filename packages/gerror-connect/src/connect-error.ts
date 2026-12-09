@@ -54,12 +54,11 @@ export function toConnectError (
 ): ConnectError {
   const gerror = error instanceof ConnectError ? fromConnectError(error) : GError.from(error)
   const status = toStatus(gerror, options)
-  const registry = options?.registry ?? defaultRegistry
   const outgoingDetails: OutgoingDetail[] = []
 
   for (const any of status.details) {
     const typeName = typeNameFromUrl(any.typeUrl)
-    const desc = registry.getMessage(typeName)
+    const desc = options?.registry?.getMessage(typeName) ?? defaultRegistry.getMessage(typeName)
     if (desc !== undefined) {
       const unpacked = anyUnpack(any, desc)
       if (unpacked !== undefined) {

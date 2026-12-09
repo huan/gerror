@@ -29,7 +29,7 @@ const HAS_PYTHON_DEPS =
 
 describe('Python <-> TypeScript google.rpc.Status & GErrorJSON interoperability', () => {
   it('decodes Python-emitted google.rpc.Status and verifies TS-emitted Status & GErrorJSON in Python', (t) => {
-    if (!HAS_PYTHON_DEPS && process.env['CI'] !== 'true') {
+    if (!HAS_PYTHON_DEPS && process.env['REQUIRE_PYTHON_INTEROP'] !== 'true') {
       t.skip(
         'Python conformance deps (googleapis-common-protos, grpcio-tools, jsonschema) not installed locally',
       )

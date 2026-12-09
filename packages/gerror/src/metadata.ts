@@ -23,27 +23,27 @@ const gerrorInstances = new WeakSet<object>()
 /**
  * Marks `instance` as a genuine `GError` instance for internal callers.
  */
-export function markGErrorInstance (instance: object): void {
+export function markGErrorInstance(instance: object): void {
   gerrorInstances.add(instance)
 }
 
 /**
  * Returns `true` when `instance` was constructed by `GError`.
  */
-export function isBrandedGError (instance: object): boolean {
+export function isBrandedGError(instance: object): boolean {
   return gerrorInstances.has(instance)
 }
 
 /**
  * Associates internal metadata with a `GError` instance.
  */
-export function setGErrorMetadata (instance: object, metadata: GErrorMetadata): void {
+export function setGErrorMetadata(instance: object, metadata: GErrorMetadata): void {
   metadataStore.set(instance, metadata)
 }
 
 /**
  * Retrieves internal metadata for a `GError` instance, if any.
  */
-export function getGErrorMetadata (instance: object): GErrorMetadata | undefined {
+export function getGErrorMetadata(instance: object): GErrorMetadata | undefined {
   return metadataStore.get(instance)
 }

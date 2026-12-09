@@ -16,7 +16,7 @@ export type DeserializedGErrorFactory<T extends Error> = (
   options?: GErrorOptions,
 ) => T
 
-function cloneJsonValue (value: JsonValue): JsonValue {
+function cloneJsonValue(value: JsonValue): JsonValue {
   if (value === null || typeof value !== 'object') {
     return value
   }
@@ -30,7 +30,7 @@ function cloneJsonValue (value: JsonValue): JsonValue {
   return copy
 }
 
-function reconstructNode<T extends Error> (
+function reconstructNode<T extends Error>(
   data: GErrorData,
   createGError: DeserializedGErrorFactory<T>,
 ): T {
@@ -75,7 +75,7 @@ function reconstructNode<T extends Error> (
 /**
  * Validates `raw` as canonical `GErrorData` and reconstructs a `GError`.
  */
-export function deserializeGError<T extends Error> (
+export function deserializeGError<T extends Error>(
   raw: unknown,
   createGError: DeserializedGErrorFactory<T>,
   options?: ValidationOptions,

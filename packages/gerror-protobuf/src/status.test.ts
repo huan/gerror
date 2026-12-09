@@ -316,7 +316,10 @@ describe('gerror-protobuf', () => {
             code: Code.Unknown,
             message: 'big any',
             details: [
-              create(AnySchema, { typeUrl: 'type.googleapis.com/a', value: new Uint8Array(16_385) }),
+              create(AnySchema, {
+                typeUrl: 'type.googleapis.com/a',
+                value: new Uint8Array(16_385),
+              }),
             ],
           }),
         ),
@@ -328,9 +331,7 @@ describe('gerror-protobuf', () => {
           create(StatusSchema, {
             code: Code.Unknown,
             message: 'long typeUrl',
-            details: [
-              create(AnySchema, { typeUrl: 'a'.repeat(513), value: new Uint8Array(0) }),
-            ],
+            details: [create(AnySchema, { typeUrl: 'a'.repeat(513), value: new Uint8Array(0) })],
           }),
         ),
       RangeError,
@@ -413,8 +414,10 @@ describe('gerror-protobuf', () => {
     assert.equal(unpacked?.domain, 'wechaty.dev')
     assert.equal(unpacked?.reason, 'PUPPET_NOT_READY')
     assert.equal(
-      unpackDetail({ ...packed, typeUrl: `https://example.com/${ErrorInfoSchema.typeName}` }, ErrorInfoSchema)
-        ?.reason,
+      unpackDetail(
+        { ...packed, typeUrl: `https://example.com/${ErrorInfoSchema.typeName}` },
+        ErrorInfoSchema,
+      )?.reason,
       'PUPPET_NOT_READY',
     )
     assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)

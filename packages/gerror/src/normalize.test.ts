@@ -47,7 +47,7 @@ describe('GError.from()', () => {
     assert.equal(bounded.message.endsWith('...'), true)
     assert.equal(bounded.message.length <= 515, true)
 
-    function namedFn () {}
+    function namedFn() {}
     assert.equal(GError.from(namedFn).message, 'Unknown error (function: namedFn)')
     assert.equal(GError.from(() => {}).message, 'Unknown error (function)')
   })
@@ -66,10 +66,10 @@ describe('GError.from()', () => {
     assert.equal(GError.from(noMsg).message, 'Unknown error (object)')
 
     const hostile = {
-      get message () {
+      get message() {
         throw new Error('getter exploded')
       },
-      get cause () {
+      get cause() {
         throw new Error('cause getter exploded')
       },
     }
@@ -90,11 +90,14 @@ describe('GError.from()', () => {
     revoke()
     assert.equal(GError.from(revoked).code, Code.Unknown)
 
-    const throwingProtoProxy = new Proxy({}, {
-      getPrototypeOf () {
-        throw new Error('proto trap')
+    const throwingProtoProxy = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error('proto trap')
+        },
       },
-    })
+    )
     assert.equal(GError.from(throwingProtoProxy).code, Code.Unknown)
   })
 })

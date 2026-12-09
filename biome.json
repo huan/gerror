@@ -9,7 +9,16 @@
     "includes": ["packages/**/*.ts", "!!**/dist", "!!**/fixtures/**"]
   },
   "formatter": {
-    "enabled": false
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "asNeeded"
+    }
   },
   "linter": {
     "enabled": true,
@@ -72,6 +81,12 @@
             "noRestrictedGlobals": "off"
           }
         }
+      }
+    },
+    {
+      "includes": ["**/generated/**"],
+      "formatter": {
+        "enabled": false
       }
     }
   ]

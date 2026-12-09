@@ -19,16 +19,13 @@ const MAX_FALLBACK_MESSAGE_CHARS = 512
  * Factory signature used by `normalizeToGError` to construct `GError` without
  * creating a circular runtime import between `gerror.ts` and `normalize.ts`.
  */
-export type GErrorConstructorFn<T extends Error> = (
-  message: string,
-  options?: GErrorOptions,
-) => T
+export type GErrorConstructorFn<T extends Error> = (message: string, options?: GErrorOptions) => T
 
 /**
  * Reads an own or prototype property defensively without crashing on throwing
  * getters or hostile Proxy traps.
  */
-function safeReadProperty (
+function safeReadProperty(
   target: object,
   key: PropertyKey,
 ): { readonly present: boolean; readonly value: unknown } {
@@ -58,7 +55,7 @@ function safeReadProperty (
 /**
  * Truncates a string to a safe bounded character length for fallback messages.
  */
-function boundFallbackText (text: string): string {
+function boundFallbackText(text: string): string {
   if (text.length <= MAX_FALLBACK_MESSAGE_CHARS) {
     return text
   }
@@ -69,7 +66,7 @@ function boundFallbackText (text: string): string {
  * Converts an arbitrary non-object primitive (or function) into a bounded
  * human-readable message string.
  */
-function primitiveToMessage (value: unknown): string {
+function primitiveToMessage(value: unknown): string {
   if (value === null) {
     return 'Unknown error (null)'
   }
@@ -95,7 +92,7 @@ function primitiveToMessage (value: unknown): string {
   return 'Unknown error'
 }
 
-function extractDiagnostics (target: object): ErrorDiagnostics | undefined {
+function extractDiagnostics(target: object): ErrorDiagnostics | undefined {
   const nameProp = safeReadProperty(target, 'name')
   const stackProp = safeReadProperty(target, 'stack')
   const codeProp = safeReadProperty(target, 'code')
@@ -136,7 +133,7 @@ function extractDiagnostics (target: object): ErrorDiagnostics | undefined {
  *   produce bounded `Unknown` `GError` instances.
  * - Cyclic references in `cause` chains are bounded with `activePath` tracking.
  */
-function isNativeError (value: unknown): value is Error {
+function isNativeError(value: unknown): value is Error {
   try {
     return value instanceof Error
   } catch {
@@ -144,7 +141,7 @@ function isNativeError (value: unknown): value is Error {
   }
 }
 
-function isAggregateErrorInstance (value: unknown): value is AggregateError {
+function isAggregateErrorInstance(value: unknown): value is AggregateError {
   try {
     return value instanceof AggregateError
   } catch {
@@ -152,7 +149,7 @@ function isAggregateErrorInstance (value: unknown): value is AggregateError {
   }
 }
 
-export function normalizeToGError<T extends Error> (
+export function normalizeToGError<T extends Error>(
   value: unknown,
   isGError: (candidate: unknown) => candidate is T,
   createGError: GErrorConstructorFn<T>,
@@ -231,7 +228,9 @@ export function normalizeToGError<T extends Error> (
           }
           const member = errorsProp.value[i]
           if (typeof member === 'object' && member !== null && activePath.has(member)) {
-            const cyclicMember = createGError('Unknown error (cyclic cause)', { code: Code.Unknown })
+            const cyclicMember = createGError('Unknown error (cyclic cause)', {
+              code: Code.Unknown,
+            })
             setGErrorMetadata(cyclicMember, { diagnostics: {} })
             aggregateErrors.push(cyclicMember)
           } else {
@@ -257,11 +256,7 @@ export function normalizeToGError<T extends Error> (
       hasCause ? { code: Code.Unknown, cause: normalizedCause } : { code: Code.Unknown },
     )
 
-    if (
-      diagnostics !== undefined ||
-      aggregateErrors !== undefined ||
-      omittedCause !== undefined
-    ) {
+    if (diagnostics !== undefined || aggregateErrors !== undefined || omittedCause !== undefined) {
       setGErrorMetadata(gerror, {
         ...(diagnostics !== undefined ? { diagnostics } : {}),
         ...(aggregateErrors !== undefined ? { errors: aggregateErrors } : {}),

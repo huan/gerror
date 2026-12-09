@@ -47,12 +47,7 @@ export type ErrorCause =
   | { readonly kind: 'value'; readonly value: JsonValue }
   | {
       readonly kind: 'omitted'
-      readonly reason:
-        | 'cycle'
-        | 'depth-limit'
-        | 'size-limit'
-        | 'unsupported-value'
-        | 'redacted'
+      readonly reason: 'cycle' | 'depth-limit' | 'size-limit' | 'unsupported-value' | 'redacted'
     }
 
 /**

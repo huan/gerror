@@ -43,7 +43,7 @@ for (let i = 0; i < BASE64_CHARS.length; i += 1) {
 /**
  * Encodes a `Uint8Array` into RFC 4648 standard Base64 without Node `Buffer`.
  */
-export function bytesToBase64 (bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   if (bytes.length === 0) {
     return ''
   }
@@ -71,7 +71,7 @@ export function bytesToBase64 (bytes: Uint8Array): string {
  *
  * @throws {TypeError} When `value` is not valid RFC 4648 standard Base64.
  */
-export function base64ToBytes (value: string): Uint8Array {
+export function base64ToBytes(value: string): Uint8Array {
   if (value.length % 4 !== 0 || !BASE64_RE.test(value)) {
     throw new TypeError('Invalid RFC 4648 standard Base64 string')
   }
@@ -103,7 +103,7 @@ export function base64ToBytes (value: string): Uint8Array {
  * Converts a canonical `ErrorDetail` into a `google.protobuf.Any` message
  * preserving raw bytes.
  */
-export function detailToAny (detail: ErrorDetail): Any {
+export function detailToAny(detail: ErrorDetail): Any {
   return create(AnySchema, {
     typeUrl: detail.typeUrl,
     value: base64ToBytes(detail.value),
@@ -114,7 +114,7 @@ export function detailToAny (detail: ErrorDetail): Any {
  * Converts a `google.protobuf.Any` message into a canonical `ErrorDetail`
  * preserving unknown bytes as RFC 4648 standard Base64.
  */
-export function anyToDetail (any: Any): ErrorDetail {
+export function anyToDetail(any: Any): ErrorDetail {
   return {
     typeUrl: any.typeUrl,
     value: bytesToBase64(any.value),
@@ -125,7 +125,7 @@ export function anyToDetail (any: Any): ErrorDetail {
  * Packs a Protobuf-ES v2 message into a canonical `ErrorDetail` (`typeUrl` +
  * RFC 4648 standard Base64 `value`).
  */
-export function packDetail<Desc extends DescMessage> (
+export function packDetail<Desc extends DescMessage>(
   schema: Desc,
   value: MessageInitShape<Desc>,
 ): ErrorDetail {
@@ -140,7 +140,7 @@ export function packDetail<Desc extends DescMessage> (
  * Unpacks a canonical `ErrorDetail` into a Protobuf-ES v2 message when
  * `detail.typeUrl` matches `schema`. Returns `undefined` otherwise.
  */
-export function unpackDetail<Desc extends DescMessage> (
+export function unpackDetail<Desc extends DescMessage>(
   detail: ErrorDetail,
   schema: Desc,
 ): MessageShape<Desc> | undefined {
@@ -156,7 +156,7 @@ export function unpackDetail<Desc extends DescMessage> (
  * Extracts and unpacks the first `google.rpc.ErrorInfo` detail from a `GError`
  * or `GErrorData`, returning `undefined` when none is present.
  */
-export function errorInfo (error: GError | GErrorData): ErrorInfo | undefined {
+export function errorInfo(error: GError | GErrorData): ErrorInfo | undefined {
   for (const detail of error.details) {
     const unpacked = unpackDetail(detail, ErrorInfoSchema)
     if (unpacked !== undefined) {
@@ -170,7 +170,7 @@ export function errorInfo (error: GError | GErrorData): ErrorInfo | undefined {
  * Converts a `JsonValue` into a `google.protobuf.Value`, rejecting nonfinite
  * numbers and normalizing `-0` to `0`.
  */
-export function jsonToProtoValue (
+export function jsonToProtoValue(
   raw: JsonValue,
   depth = 0,
   budget: { remainingNodes: number; budgetError?: RangeError } = { remainingNodes: 128 },
@@ -215,7 +215,12 @@ export function jsonToProtoValue (
     if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
       throw new TypeError(`Disallowed key "${key}" in Value cause`)
     }
-    fields[key] = jsonToProtoValue((raw as Record<string, JsonValue>)[key]!, depth + 1, budget, maxDepth)
+    fields[key] = jsonToProtoValue(
+      (raw as Record<string, JsonValue>)[key]!,
+      depth + 1,
+      budget,
+      maxDepth,
+    )
   }
   const struct: Struct = create(StructSchema, { fields })
   return create(ValueSchema, { kind: { case: 'structValue', value: struct } })
@@ -225,7 +230,7 @@ export function jsonToProtoValue (
  * Converts a `google.protobuf.Value` into a `JsonValue`, enforcing depth and
  * node budgets and rejecting nonfinite numbers.
  */
-export function protoValueToJson (
+export function protoValueToJson(
   value: Value,
   depth: number,
   budget: { remainingNodes: number },

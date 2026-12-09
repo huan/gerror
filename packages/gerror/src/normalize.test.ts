@@ -241,6 +241,14 @@ describe('GError.from()', () => {
       assert.equal(GError.isGError(restored), true)
       assert.equal(restored.code, Code.PermissionDenied)
       assert.equal(restored.message, 'cross-realm')
+
+      // Public GError.fromJSON() stays strict even if an unknown option is passed at runtime
+      const crossRealmSnapshot = crossRealm.toJSON()
+      assert.throws(() => GError.fromJSON(crossRealmSnapshot), TypeError)
+      assert.throws(
+        () => GError.fromJSON(crossRealmSnapshot, { foreignRealmRecords: true } as never),
+        TypeError,
+      )
     }
 
     // 33 bridged foreign GError members share the normalization node budget cleanly

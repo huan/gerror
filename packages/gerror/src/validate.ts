@@ -40,10 +40,6 @@ const OMITTED_REASONS = new Set([
   'redacted',
 ])
 
-export interface InternalValidationOptions extends ValidationOptions {
-  readonly foreignRealmRecords?: boolean
-}
-
 interface ValidationBudget {
   remainingNodes: number
   readonly maxDepth: number
@@ -384,14 +380,15 @@ function validateNode(raw: unknown, depth: number, budget: ValidationBudget): GE
 
 export function validateGErrorJSONWithStats(
   raw: unknown,
-  options?: InternalValidationOptions,
+  options?: ValidationOptions,
+  foreignRealmRecords = false,
 ): { readonly value: GErrorJSON; readonly nodesUsed: number } {
   const policy = resolveValidationPolicy(options)
   const budget: ValidationBudget = {
     remainingNodes: policy.maxNodes,
     maxDepth: policy.maxDepth,
     maxNodes: policy.maxNodes,
-    foreignRealmRecords: options?.foreignRealmRecords === true,
+    foreignRealmRecords,
     activePath: new WeakSet(),
   }
   const validated = validateNode(raw, 0, budget)

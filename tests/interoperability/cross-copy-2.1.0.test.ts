@@ -57,4 +57,39 @@ describe('Published gerror@2.1.0 <-> workspace GError cross-copy bridge', () => 
     assert.equal(legacy.GError.isGError(reverseWrapped), true)
     assert.equal(reverseWrapped.code, legacy.Code.Unknown)
   })
+
+  it('bridges 32 nested gerror@2.1.0 members with omitted causes and falls back cleanly at the 128-node budget', () => {
+    const members32 = Array.from(
+      { length: 32 },
+      (_, idx) =>
+        new legacy.GError(`member-${idx}`, {
+          code: legacy.Code.NotFound,
+          cause: () => `non-serializable-${idx}`,
+        }),
+    )
+    const bridged32 = GError.from(new AggregateError(members32, 'batch-32'))
+    assert.equal(bridged32.errors?.length, 32)
+    assert.equal(
+      bridged32.errors?.every((e) => (e as GError).code === Code.NotFound),
+      true,
+    )
+
+    // 15 members * 8 nodes (1 GErrorJSON + 1 array + 6 numbers) = 120 + 1 root = 121 nodes;
+    // 16th member needs 8 nodes (total 129 > 128), so it falls back to Code.Unknown
+    const members16 = Array.from(
+      { length: 16 },
+      (_, idx) =>
+        new legacy.GError(`budget-${idx}`, {
+          code: legacy.Code.NotFound,
+          cause: [1, 2, 3, 4, 5, 6],
+        }),
+    )
+    const bridgedBounded = GError.from(new AggregateError(members16, 'batch-bounded'))
+    assert.equal(bridgedBounded.errors?.length, 16)
+    assert.equal(
+      bridgedBounded.errors?.slice(0, 15).every((e) => (e as GError).code === Code.NotFound),
+      true,
+    )
+    assert.equal((bridgedBounded.errors?.[15] as GError).code, Code.Unknown)
+  })
 })

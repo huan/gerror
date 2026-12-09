@@ -262,8 +262,8 @@ export function normalizeToGError<T extends Error>(
             {
               maxNodes: remainingBudget,
               maxDepth: remainingDepth,
-              foreignRealmRecords: true,
             },
+            true,
           )
           if (
             depth >= DEFAULT_MAX_DEPTH &&

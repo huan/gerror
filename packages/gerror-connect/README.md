@@ -5,7 +5,7 @@ Bidirectional `GError` <-> `ConnectError` adapter for [ConnectRPC v2](https://co
 ## Installation
 
 ```bash
-npm install gerror gerror-protobuf gerror-connect @connectrpc/connect @bufbuild/protobuf
+npm install gerror@next gerror-protobuf@next gerror-connect@next @connectrpc/connect @bufbuild/protobuf
 ```
 
 ## Quick Start

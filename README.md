@@ -20,13 +20,13 @@ GError v2 is a universal error architecture bridging native ECMAScript `Error`, 
 
 ```bash
 # Core only (zero runtime dependencies)
-npm install gerror
+npm install gerror@next
 
 # With Protobuf google.rpc.Status support
-npm install gerror gerror-protobuf @bufbuild/protobuf
+npm install gerror@next gerror-protobuf@next @bufbuild/protobuf
 
 # With ConnectRPC v2 support
-npm install gerror gerror-protobuf gerror-connect @connectrpc/connect @bufbuild/protobuf
+npm install gerror@next gerror-protobuf@next gerror-connect@next @connectrpc/connect @bufbuild/protobuf
 ```
 
 ## Quick Start

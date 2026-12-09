@@ -71,6 +71,8 @@ jobs:
 
       - name: Publish workspace packages
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           for pkg in gerror gerror-protobuf gerror-connect; do
             manifest="packages/$pkg/package.json"
@@ -105,11 +107,11 @@ jobs:
             npm publish --workspace "$name" --access public --tag "$tag"
 
             tag_name="${name}@${version}"
-            if ! git rev-parse "$tag_name" >/dev/null 2>&1; then
-              git tag "$tag_name"
-              git push origin "$tag_name"
-            fi
-            if command -v gh >/dev/null 2>&1; then
-              gh release view "$tag_name" >/dev/null 2>&1 || gh release create "$tag_name" --title "$tag_name" --generate-notes ${tag:+$([[ $tag == next ]] && echo --prerelease)}
+            if ! gh release view "$tag_name" >/dev/null 2>&1; then
+              prerelease_flag=""
+              if [[ $tag == "next" ]]; then
+                prerelease_flag="--prerelease"
+              fi
+              gh release create "$tag_name" --target "$GITHUB_SHA" --title "$tag_name" --generate-notes $prerelease_flag
             fi
           done

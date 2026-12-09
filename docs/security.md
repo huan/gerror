@@ -4,7 +4,22 @@
 
 - `toData()` and `toJSON()` default to `{ diagnostics: 'omit' }`.
 - `ErrorDiagnostics` (`name`, `stack`, `originalCode`) are omitted recursively across `cause` and `errors` unless `{ diagnostics: 'include' }` is explicitly passed.
-- **Note:** Default diagnostic omission does not sanitize `message`, `value` causes, or opaque `details`. Applications must still sanitize or apply `detailPolicy` before crossing trust boundaries.
+- **Important:** Default diagnostic omission does not sanitize `message`, `value` causes, or opaque `details`. Applications must still sanitize or apply `detailPolicy` before crossing trust boundaries.
+
+### Redacting `details` with `detailPolicy`
+
+```ts
+const safeData = err.toData({
+  diagnostics: 'omit',
+  detailPolicy: (detail) => {
+    // Strip internal DebugInfo or custom internal details before sending to clients
+    if (detail.typeUrl === 'type.googleapis.com/google.rpc.DebugInfo') {
+      return undefined
+    }
+    return detail
+  },
+})
+```
 
 ## 2. Resource Budgets & Hard Caps
 

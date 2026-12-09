@@ -32,13 +32,31 @@
     "@bufbuild/protobuf": "^2.17.0",
     "gerror": "2.1.0-alpha.0"
   },
+  "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/huan/gerror.git"
+    "url": "git+https://github.com/huan/gerror.git",
+    "directory": "packages/gerror-protobuf"
   },
+  "keywords": [
+    "error",
+    "grpc",
+    "protobuf",
+    "google-rpc-status",
+    "gerror",
+    "serialization"
+  ],
+  "author": "Huan LI <zixia@zixia.net>",
   "license": "Apache-2.0",
+  "bugs": {
+    "url": "https://github.com/huan/gerror/issues"
+  },
+  "homepage": "https://github.com/huan/gerror#readme",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"

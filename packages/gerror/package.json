@@ -27,9 +27,11 @@
     "coverage:node": "node --test --experimental-test-coverage --test-coverage-exclude=\"src/**/*.test.ts\" --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=95 \"src/**/*.test.ts\"",
     "coverage:deno": "rm -rf coverage/deno && env -i PATH=\"$PATH\" HOME=\"$HOME\" CI=\"${CI:-}\" deno test --no-check --allow-read=. --coverage=coverage/deno/raw src/ && deno coverage coverage/deno/raw --lcov --output=coverage/deno/lcov.info"
   },
+  "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/huan/gerror.git"
+    "url": "git+https://github.com/huan/gerror.git",
+    "directory": "packages/gerror"
   },
   "keywords": [
     "error",
@@ -46,7 +48,10 @@
   },
   "homepage": "https://github.com/huan/gerror#readme",
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "publishConfig": {
     "access": "public"

@@ -39,9 +39,12 @@ import { fromStatus, toStatus } from 'gerror-protobuf'
 import { fromConnectError, toConnectError } from 'gerror-connect'
 
 assert.deepEqual(Object.keys(gerrorMod).sort(), ['Code', 'GError'])
-assert.equal(existsSync('node_modules/gerror/dist/mod.d.ts'), true)
-assert.equal(existsSync('node_modules/gerror-protobuf/dist/mod.d.ts'), true)
-assert.equal(existsSync('node_modules/gerror-connect/dist/mod.d.ts'), true)
+for (const pkg of ['gerror', 'gerror-protobuf', 'gerror-connect']) {
+  assert.equal(existsSync(`node_modules/${pkg}/dist/mod.d.ts`), true, `${pkg} missing dist/mod.d.ts`)
+  assert.equal(existsSync(`node_modules/${pkg}/README.md`), true, `${pkg} missing README.md`)
+  assert.equal(existsSync(`node_modules/${pkg}/LICENSE`), true, `${pkg} missing LICENSE`)
+  assert.equal(existsSync(`node_modules/${pkg}/NOTICE`), true, `${pkg} missing NOTICE`)
+}
 
 const err = new GError('packed test', { code: Code.NotFound, cause: { id: 42 } })
 const parsed = GError.parse(GError.stringify(err))

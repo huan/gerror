@@ -49,7 +49,7 @@ jobs:
     needs: [verify]
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -103,4 +103,13 @@ jobs:
 
             echo "Publishing $name@$version with tag $tag..."
             npm publish --workspace "$name" --access public --tag "$tag"
+
+            tag_name="${name}@${version}"
+            if ! git rev-parse "$tag_name" >/dev/null 2>&1; then
+              git tag "$tag_name"
+              git push origin "$tag_name"
+            fi
+            if command -v gh >/dev/null 2>&1; then
+              gh release view "$tag_name" >/dev/null 2>&1 || gh release create "$tag_name" --title "$tag_name" --generate-notes ${tag:+$([[ $tag == next ]] && echo --prerelease)}
+            fi
           done

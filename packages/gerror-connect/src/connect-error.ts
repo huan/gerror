@@ -86,15 +86,19 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
   if (effectiveOverflow !== 'throw' && effectiveOverflow !== 'degrade') {
     throw new TypeError(`Invalid overflow option: ${String(effectiveOverflow)}`)
   }
-  const isRawNonGError = !(error instanceof ConnectError) && !GError.isGError(error)
-  const gerror =
-    error instanceof ConnectError
-      ? fromConnectError(error, {
+  const isConnect = error instanceof ConnectError
+  const isRawNonGError = !isConnect && !GError.isGError(error)
+  const gerror = isConnect
+    ? fromConnectErrorInternal(
+        error,
+        {
           onInvalid: effectiveOverflow === 'degrade' ? 'fallback' : 'throw',
-        })
-      : GError.isGError(error)
-        ? error
-        : new GError('internal error', { code: Code.Internal })
+        },
+        false,
+      )
+    : GError.isGError(error)
+      ? error
+      : new GError('internal error', { code: Code.Internal })
   const status = toStatus(gerror, {
     ...options,
     overflow: effectiveOverflow,
@@ -125,7 +129,7 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
     status.code as ConnectCode,
     undefined,
     [],
-    isRawNonGError ? error : 'cause' in gerror ? gerror.cause : undefined,
+    isRawNonGError ? error : isConnect ? error.cause : 'cause' in gerror ? gerror.cause : undefined,
   )
   for (const detail of orderedDetails) {
     connectError.details.push(detail)
@@ -148,7 +152,11 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
  * Caller-owned property/getter errors and local `error.cause` attachment remain
  * outside the inbound fallback scope.
  */
-export function fromConnectError(error: ConnectError, options?: FromConnectErrorOptions): GError {
+function fromConnectErrorInternal(
+  error: ConnectError,
+  options: FromConnectErrorOptions | undefined,
+  includeLocalCause: boolean,
+): GError {
   if (options !== undefined && (typeof options !== 'object' || options === null)) {
     throw new TypeError('fromConnectError() options must be an object')
   }
@@ -209,7 +217,7 @@ export function fromConnectError(error: ConnectError, options?: FromConnectError
     throw err
   }
 
-  if (data.cause === undefined && error.cause !== undefined) {
+  if (includeLocalCause && data.cause === undefined && error.cause !== undefined) {
     if (data.errors === undefined && data.diagnostics === undefined) {
       return new GError(gerror.message, {
         code: gerror.code,
@@ -224,4 +232,8 @@ export function fromConnectError(error: ConnectError, options?: FromConnectError
     })
   }
   return gerror
+}
+
+export function fromConnectError(error: ConnectError, options?: FromConnectErrorOptions): GError {
+  return fromConnectErrorInternal(error, options, true)
 }

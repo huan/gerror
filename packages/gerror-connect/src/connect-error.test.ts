@@ -675,6 +675,13 @@ describe('gerror-connect', () => {
     assert.equal(mapped.details.length, 0)
     assert.equal(mapped.cause, rawErr)
 
+    // Re-relaying through middleware must not promote local-only cause to wire details
+    const relayed = toConnectError(mapped)
+    assert.equal(relayed.code, Code.Internal as unknown as ConnectCode)
+    assert.equal(relayed.rawMessage, 'internal error')
+    assert.equal(relayed.details.length, 0)
+    assert.equal(relayed.cause, rawErr)
+
     const mappedStr = toConnectError('internal stack leak')
     assert.equal(mappedStr.code, Code.Internal as unknown as ConnectCode)
     assert.equal(mappedStr.rawMessage, 'internal error')

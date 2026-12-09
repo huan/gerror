@@ -173,7 +173,28 @@ function applyDetailPolicyToInfo(
     const policyResult = detailPolicy(packedDetail)
     info = undefined
     if (policyResult !== undefined) {
-      details = [...details, policyResult]
+      if (
+        typeof policyResult === 'object' &&
+        policyResult !== null &&
+        typeof policyResult.typeUrl === 'string' &&
+        typeof policyResult.value === 'string' &&
+        utf8Bytes(policyResult.typeUrl) <= MAX_TYPE_URL_BYTES &&
+        isErrorInfoTypeUrl(policyResult.typeUrl)
+      ) {
+        let lifted: CoreErrorInfo | undefined
+        try {
+          lifted = tryLiftErrorInfoBytes(base64ToBytes(policyResult.value))
+        } catch {
+          lifted = undefined
+        }
+        if (lifted !== undefined) {
+          info = lifted
+        } else {
+          details = [...details, policyResult]
+        }
+      } else {
+        details = [...details, policyResult]
+      }
     }
   }
 

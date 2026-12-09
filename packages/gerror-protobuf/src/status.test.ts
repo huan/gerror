@@ -1036,5 +1036,48 @@ describe('gerror-protobuf', () => {
     )
     assert.equal((nestedDenied.cause as GError).info, undefined)
     assert.equal((nestedDenied.errors?.[0] as GError | undefined)?.info, undefined)
+
+    // 32 ordinary details + info with identity detailPolicy keeps all 33 wire entries under throw & degrade
+    const thirtyTwoOrdinary = Array.from({ length: 32 }, (_, i) => ({
+      typeUrl: `type.googleapis.com/acme.v1.D${i}`,
+      value: 'AQ==',
+    }))
+    const fullWithInfo = new GError('32-plus-info', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'FULL_SLOTS' },
+      details: thirtyTwoOrdinary,
+    })
+    for (const overflow of ['throw', 'degrade'] as const) {
+      const status = toStatus(fullWithInfo, { overflow, detailPolicy: (d) => d })
+      assert.equal(status.details.length, 33)
+      const restored = fromStatus(status)
+      assert.equal(restored.details.length, 32)
+      assert.deepEqual(restored.info, fullWithInfo.info)
+    }
+
+    // detailPolicy returning invalid-Base64 ErrorInfo throws TypeError; unrepresentable ErrorInfo stays opaque
+    assert.throws(
+      () =>
+        toStatus(relayedGerr, {
+          detailPolicy: () => ({
+            typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo',
+            value: 'bad!',
+          }),
+        }),
+      TypeError,
+    )
+    const emptyReasonBytes = Buffer.from(
+      toBinary(ErrorInfoSchema, create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: '' })),
+    ).toString('base64')
+    const opaqueReplacement = fromStatus(
+      toStatus(relayedGerr, {
+        detailPolicy: () => ({
+          typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo',
+          value: emptyReasonBytes,
+        }),
+      }),
+    )
+    assert.equal(opaqueReplacement.info, undefined)
+    assert.equal(opaqueReplacement.details.length, 1)
   })
 })

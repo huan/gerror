@@ -20,12 +20,13 @@ Native Error ──(GError.from)──▶ GError (runtime) ◀──(toJSON / fr
 
 1. **`GError` (Runtime):** Extends native ECMAScript `Error` (`instanceof Error`, `instanceof GError`), carries canonical `code: Code` (1–16) and immutable `details: readonly ErrorDetail[]`, and preserves native `cause`.
 2. **`GErrorJSON` (Plain JSON / Redux / CQRS):** Versioned (`version: 1`) plain-object snapshot safe for `JSON.stringify`, Redux actions/state, and event-sourcing replay.
-3. **`google.rpc.Status` (Protobuf Wire):** *Placement rule: use a Google standard detail where one exists (`Status`, `ErrorInfo`/`RetryInfo`, `DebugInfo` for opted-in stacks); use [`gerror.v1.ErrorContext`](../packages/gerror-protobuf/proto/gerror/v1/error_context.proto) only for what `google.rpc` cannot express (`name`, `originalCode`, `cause`, `errors`).*
+3. **`google.rpc.Status` (Protobuf Wire):** *Placement rule: use a Google standard detail where one exists (`Status`, `ErrorInfo` for `info` / `RetryInfo`, `DebugInfo` for opted-in stacks); use [`gerror.v1.ErrorContext`](../packages/gerror-protobuf/proto/gerror/v1/error_context.proto) only for what `google.rpc` cannot express (`name`, `originalCode`, `cause`, `errors`).*
 
    | `GErrorJSON` Field | Protobuf Wire Location | Notes |
    |---|---|---|
    | `code` | `google.rpc.Status.code` | Canonical `1..16`; incoming `0` (`OK`) throws `TypeError`, unknown nonzero maps to `Code.Unknown` + `original_rpc_code`. |
    | `message` | `google.rpc.Status.message` | UTF-8 capped (`8192` bytes). |
+   | `info` | `google.rpc.ErrorInfo` in `Status.details[]` | A lone representable identity is lifted into core on decode. |
    | `details[]` | `google.rpc.Status.details[]` (`google.protobuf.Any`) | Standard `google.rpc.*` details and opaque third-party `Any` bytes pass through untouched. |
    | `diagnostics.stack` | `google.rpc.DebugInfo` (`detail: "gerror.v1.stack"`) | Reuses Google's standard `DebugInfo` (at most one tagged entry per node). |
    | `diagnostics.name` | `ErrorContext.name` | Omitted unless `{ diagnostics: 'include' }`. |
@@ -45,7 +46,7 @@ gerror-connect  ──▶  gerror-protobuf  ──▶  gerror (zero runtime deps
 
 ## 3. Canonical Codes & Identity
 
-`Code` defines the 16 canonical Google RPC failure codes (`1..16`) and excludes `OK` (`0`). Decoding `Status` with `code === 0` throws `TypeError`; unknown nonzero `int32` codes normalize to `Code.Unknown` with `originalCode` recorded in `diagnostics` (note: fractional or out-of-`int32` numeric `originalCode` values are serialized in `original_error_code` and return as strings after an RPC round-trip). Application-specific identity belongs in `google.rpc.ErrorInfo` (`domain`, `reason`, `metadata`), not custom numeric codes.
+`Code` defines the 16 canonical Google RPC failure codes (`1..16`) and excludes `OK` (`0`). Decoding `Status` with `code === 0` throws `TypeError`; unknown nonzero `int32` codes normalize to `Code.Unknown` with `originalCode` recorded in `diagnostics` (note: fractional or out-of-`int32` numeric `originalCode` values are serialized in `original_error_code` and return as strings after an RPC round-trip). Application-specific identity belongs in `info` (`domain`, `reason`, `metadata`, sent on the wire as one `google.rpc.ErrorInfo`), not custom numeric codes.
 
 ## 4. Public Exception & Overflow Matrix ("What Throws, and When")
 

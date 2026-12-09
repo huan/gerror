@@ -32,6 +32,7 @@ import {
   type GErrorJSON,
   type JsonValue,
 } from 'gerror'
+import { HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
@@ -223,6 +224,18 @@ export function tryLiftErrorInfoBytes(bytes: Uint8Array): CoreErrorInfo | undefi
  * 0, 2+, or unrepresentable `ErrorInfo` details unchanged.
  */
 export function upgradeJSON(json: GErrorJSON): GErrorJSON {
+  return upgradeNode(json, 0, { remainingNodes: HARD_CAP_MAX_NODES })
+}
+
+function upgradeNode(
+  json: GErrorJSON,
+  depth: number,
+  budget: { remainingNodes: number },
+): GErrorJSON {
+  if (depth > HARD_CAP_MAX_DEPTH || budget.remainingNodes <= 0) {
+    throw new RangeError('upgradeJSON exceeds the GError tree depth or node limit')
+  }
+  budget.remainingNodes -= 1
   let info = json.info
   let details = json.details
 
@@ -250,9 +263,12 @@ export function upgradeJSON(json: GErrorJSON): GErrorJSON {
 
   const cause =
     json.cause?.kind === 'error'
-      ? { kind: 'error' as const, error: upgradeJSON(json.cause.error) }
+      ? { kind: 'error' as const, error: upgradeNode(json.cause.error, depth + 1, budget) }
       : json.cause
-  const errors = json.errors !== undefined ? json.errors.map(upgradeJSON) : undefined
+  if (json.errors !== undefined && json.errors.length > budget.remainingNodes) {
+    throw new RangeError('upgradeJSON exceeds the GError tree node limit')
+  }
+  const errors = json.errors?.map((member) => upgradeNode(member, depth + 1, budget))
 
   return {
     version: json.version,

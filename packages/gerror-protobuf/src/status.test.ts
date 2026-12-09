@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { create, fromBinary, fromJson, toBinary, toJson } from '@bufbuild/protobuf'
 import { AnySchema, anyPack } from '@bufbuild/protobuf/wkt'
 import { Code, GError, type GErrorJSON } from 'gerror'
+import { HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
 
 import {
   createGErrorRegistry,
@@ -739,6 +740,37 @@ describe('gerror-protobuf', () => {
       override code = 0 as never
     }
     assert.throws(() => toStatus(new BadCodeFieldSubclass('x')), TypeError)
+  })
+
+  it('preserves identity alongside 32 ordinary details, stack and context', () => {
+    const info = { domain: 'example.org', reason: 'FULL' }
+    const detail = { typeUrl: 'type.googleapis.com/example.Custom', value: 'AQ==' }
+    const err = new GError('full', {
+      info,
+      details: Array.from({ length: 32 }, () => detail),
+      cause: new GError('inner'),
+    })
+    const status = toStatus(err, { cause: 'include', diagnostics: 'include' })
+    assert.equal(status.details.length, 35)
+    const restored = fromStatus(status)
+    assert.deepEqual(restored.info, info)
+    assert.deepEqual(restored.details, err.details)
+  })
+
+  it('bounds legacy migration across causes and aggregate siblings', () => {
+    const leaf: GErrorJSON = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
+    let tree = leaf
+    for (let depth = 0; depth < HARD_CAP_MAX_DEPTH; depth += 1) {
+      tree = { ...leaf, cause: { kind: 'error', error: tree } }
+    }
+    assert.deepEqual(upgradeJSON(tree), tree)
+    assert.throws(() => upgradeJSON({ ...leaf, cause: { kind: 'error', error: tree } }), RangeError)
+
+    const group = { ...leaf, errors: Array<GErrorJSON>(31).fill(leaf) }
+    const groups = Array<GErrorJSON>(HARD_CAP_MAX_NODES / 32 - 1).fill(group)
+    const full = { ...leaf, errors: [...groups, { ...leaf, errors: group.errors.slice(1) }] }
+    assert.deepEqual(upgradeJSON(full), full)
+    assert.throws(() => upgradeJSON({ ...full, errors: [...groups, group] }), RangeError)
   })
 
   it('round-trips err.info, preserves 2+ legacy ErrorInfo details, and supports upgradeJSON() & deprecated errorInfo()', () => {

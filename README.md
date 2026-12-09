@@ -40,7 +40,7 @@ The entire `gerror` core runtime API consists of **5 pieces** (`import { Code, G
 | API | Role | Notes |
 |---|---|---|
 | `Code` | Frozen enum (`1..16`) of Google RPC failure codes | `OK` (`0`) is excluded and rejected |
-| `new GError(message?, options?)` | Native `Error` subclass with `code`, `details`, `cause` | `message` is optional (same as `new Error()`) |
+| `new GError(message?, options?)` | Native `Error` subclass with `code`, `info`, `details`, `cause` | `message` is optional (same as `new Error()`) |
 | `GError.isGError(value)` | Unforgeable `#isGError` brand check | Rejects spoofed `{ name: 'GError' }` objects |
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
@@ -140,27 +140,54 @@ console.log(JSON.stringify({ err }))
 
 See [examples/redux-cqrs.ts](examples/redux-cqrs.ts) for a full runnable example.
 
-### 4. Structured Metadata (`google.rpc.ErrorInfo` via `details`)
+### 4. Error Identity (`info`: `domain`, `reason`, `metadata`)
 
-Use `details` (not `cause`) for structured domain metadata such as `domain`, `reason`, and `metadata`:
+Give an error a stable, machine-readable identity with `info` (the fields of
+`google.rpc.ErrorInfo`). Callers branch on `err.info?.reason` instead of
+parsing messages:
 
 ```ts
 import { Code, GError } from 'gerror'
-import { ErrorInfoSchema, errorInfo, packDetail } from 'gerror-protobuf'
 
 const err = new GError('Puppet not ready', {
   code: Code.FailedPrecondition,
-  details: [
-    packDetail(ErrorInfoSchema, {
-      domain: 'wechaty.dev',
-      reason: 'PUPPET_NOT_READY',
-      metadata: { puppetId: 'p1', attempt: '1' },
-    }),
-  ],
+  info: {
+    domain: 'wechaty.dev',
+    reason: 'PUPPET_NOT_READY',
+    metadata: { puppetId: 'p1', attempt: '1' },
+  },
 })
 
-const info = errorInfo(err)
-console.log(info?.reason, info?.metadata) // 'PUPPET_NOT_READY' { puppetId: 'p1', attempt: '1' }
+err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { puppetId: 'p1', attempt: '1' } } (frozen)
+```
+
+- `domain` and `reason` are non-empty strings of up to 256 UTF-8 bytes each.
+  Optional `metadata` accepts up to 32 string entries (128 bytes per key,
+  512 per value). The combined identity fields have a 12 KiB limit.
+- `info` counts toward `maxBytes`. Degradation shortens the message first
+  and retains identity when it fits.
+- On the wire, `toStatus()` / `toConnectError()` send `info` as one
+  `google.rpc.ErrorInfo` detail, so Go, Java and other gRPC peers read it
+  natively. The receivers lift a lone representable detail. Ambiguous or
+  unrepresentable identities stay in `details` with their original bytes.
+- Identity has one home: passing `info` together with a `google.rpc.ErrorInfo`
+  entry in `details` throws `TypeError`.
+
+**Migrating from `ErrorInfo` in `details` (2.1 and earlier).** A lone
+`ErrorInfo` detail without `info` is still accepted. Prefer `info` for new
+code. For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
+`gerror-protobuf` (which takes a parsed `GErrorJSON` object) before
+`GError.fromJSON()` to move a lone representable legacy detail into `info` on each
+node. A 2.1.0 JSON reader accepts the new snapshot but ignores `info`.
+The deprecated `errorInfo(err)` helper returns a protobuf message derived
+from `info`, or reads the first legacy identity detail.
+
+```ts
+import { GError } from 'gerror'
+import { upgradeJSON } from 'gerror-protobuf'
+
+const err = GError.fromJSON(upgradeJSON(JSON.parse(storedJson)))
+err.info?.reason
 ```
 
 ### 5. Protobuf `google.rpc.Status` & ConnectRPC v2

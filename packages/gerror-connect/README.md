@@ -40,22 +40,15 @@ console.log(restored.message) // 'Contact not found'
 
 ```ts
 import { Code, GError } from 'gerror'
-import { ErrorInfoSchema, errorInfo, packDetail } from 'gerror-protobuf'
 import { fromConnectError, toConnectError } from 'gerror-connect'
 
 const err = new GError('Token expired', {
   code: Code.Unauthenticated,
-  details: [
-    packDetail(ErrorInfoSchema, {
-      domain: 'auth.example.com',
-      reason: 'TOKEN_EXPIRED',
-      metadata: { userId: 'u_123' },
-    }),
-  ],
+  info: { domain: 'auth.example.com', reason: 'TOKEN_EXPIRED', metadata: { userId: 'u_123' } },
 })
 
 const restored = fromConnectError(toConnectError(err), { onInvalid: 'fallback' })
-console.log(errorInfo(restored)?.reason) // 'TOKEN_EXPIRED'
+console.log(restored.info?.reason) // 'TOKEN_EXPIRED'
 ```
 
 ## Security & Semantics

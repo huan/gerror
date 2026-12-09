@@ -10,6 +10,7 @@ export type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
+  ErrorInfo,
   GErrorJSON,
   GErrorOptions,
   JsonValue,

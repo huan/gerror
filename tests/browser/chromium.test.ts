@@ -70,7 +70,7 @@ describe('Chromium browser compatibility', () => {
         }
         const status = toStatus(restored)
         const fromProto = fromStatus(fromBinary(StatusSchema, toBinary(StatusSchema, status)))
-        if (fromProto.code !== Code.NotFound || unpackDetail(fromProto.details[0], ErrorInfoSchema)?.reason !== 'BROWSER_TEST') {
+        if (fromProto.code !== Code.NotFound || fromProto.info?.reason !== 'BROWSER_TEST' || fromProto.details.length !== 0) {
           throw new Error('protobuf browser round-trip mismatch')
         }
         const normalized = GError.from(new AggregateError([new Error('a')], 'agg'))

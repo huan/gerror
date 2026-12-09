@@ -11,6 +11,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
+  ErrorInfo,
   GErrorJSON,
   JsonValue,
   SerializationOptions,
@@ -31,6 +32,7 @@ import {
 } from './limits.ts'
 import { getGErrorMetadata, isBrandedGError } from './metadata.ts'
 import { isNativeError } from './normalize.ts'
+import { assertNoErrorInfoConflict, validateErrorInfo } from './validate.ts'
 
 interface SerializeContext {
   readonly policy: ResolvedSerializationPolicy
@@ -221,12 +223,19 @@ function buildDiagnostics(err: Error): ErrorDiagnostics | undefined {
 function readGErrorFields(err: Error): {
   readonly code: Code
   readonly details: readonly ErrorDetail[]
+  readonly info?: ErrorInfo
 } {
   if (!isBrandedGError(err)) {
     return { code: Code.Unknown, details: [] }
   }
-  const candidate = err as Error & { code: Code; details: readonly ErrorDetail[] }
-  return { code: assertCode(candidate.code), details: candidate.details }
+  const candidate = err as Error & {
+    code: Code
+    details: readonly ErrorDetail[]
+    info?: ErrorInfo
+  }
+  const info = candidate.info !== undefined ? validateErrorInfo(candidate.info, false) : undefined
+  assertNoErrorInfoConflict(info, candidate.details)
+  return { code: assertCode(candidate.code), details: candidate.details, info }
 }
 
 function hasCauseForRedaction(error: Error): boolean {
@@ -257,7 +266,7 @@ function serializeErrorNode(
 
   ctx.activePath.add(err)
   try {
-    const { code, details: rawDetails } = readGErrorFields(err)
+    const { code, details: rawDetails, info } = readGErrorFields(err)
     const rawMessage = typeof err.message === 'string' ? err.message : ''
     if (utf8ByteLength(rawMessage) > DEFAULT_MAX_MESSAGE_BYTES) {
       throwBudgetError(ctx, `GError.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
@@ -320,6 +329,7 @@ function serializeErrorNode(
       version: 1,
       code,
       message: rawMessage,
+      ...(info !== undefined ? { info } : {}),
       details,
       ...(diagnostics !== undefined ? { diagnostics } : {}),
       ...(cause !== undefined ? { cause } : {}),
@@ -335,7 +345,7 @@ function buildDegradedGErrorJSON(
   maxBytes: number,
   causePolicy: 'redact' | 'include',
 ): GErrorJSON {
-  const { code } = readGErrorFields(error)
+  const { code, info } = readGErrorFields(error)
   const rawMessage = typeof error.message === 'string' ? error.message : ''
   const meta = getGErrorMetadata(error)
 
@@ -350,16 +360,25 @@ function buildDegradedGErrorJSON(
     cause = { kind: 'omitted', reason: 'size-limit' }
   }
 
-  const makeEnvelope = (message: string): GErrorJSON => ({
+  const makeEnvelope = (message: string, includeInfo = true): GErrorJSON => ({
     version: 1,
     code,
     message,
+    ...(includeInfo && info !== undefined ? { info } : {}),
     details: [],
     ...(cause !== undefined ? { cause } : {}),
   })
 
-  const message = fitDegradedMessage(rawMessage, makeEnvelope, maxBytes)
-  return makeEnvelope(message)
+  try {
+    const message = fitDegradedMessage(rawMessage, (m) => makeEnvelope(m, true), maxBytes)
+    return makeEnvelope(message, true)
+  } catch (err) {
+    if (info === undefined) {
+      throw err
+    }
+    const message = fitDegradedMessage(rawMessage, (m) => makeEnvelope(m, false), maxBytes)
+    return makeEnvelope(message, false)
+  }
 }
 
 /**

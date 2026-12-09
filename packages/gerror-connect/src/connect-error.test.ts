@@ -58,7 +58,12 @@ describe('gerror-connect', () => {
     assert.equal(GError.isGError(restored), true)
     assert.equal(restored.code, Code.FailedPrecondition)
     assert.equal(restored.message, 'puppet not ready')
-    assert.equal(restored.details.length, 1)
+    assert.deepEqual(restored.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(restored.details.length, 0)
     assert.equal(GError.isGError(restored.cause), true)
     assert.equal((restored.cause as GError).code, Code.DeadlineExceeded)
   })
@@ -312,13 +317,13 @@ describe('gerror-connect', () => {
       (err: unknown) => {
         const gerr = fromConnectError(err as ConnectError)
         assert.equal(gerr.code, Code.Unavailable)
+        assert.deepEqual(gerr.info, {
+          domain: 'wechaty.dev',
+          reason: 'RATE_LIMITED',
+        })
         assert.deepEqual(
           gerr.details.map((d) => d.typeUrl),
-          [
-            'type.googleapis.com/acme.CustomFirst',
-            `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-            'type.googleapis.com/acme.CustomLast',
-          ],
+          ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
         )
         return true
       },
@@ -379,13 +384,10 @@ describe('gerror-connect', () => {
         (err: unknown) => {
           const gerr = fromConnectError(err as ConnectError)
           assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
+          assert.deepEqual(gerr.info, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' })
           assert.deepEqual(
             gerr.details.map((d) => d.typeUrl),
-            [
-              'type.googleapis.com/acme.CustomFirst',
-              `type.googleapis.com/${ErrorInfoSchema.typeName}`,
-              'type.googleapis.com/acme.CustomLast',
-            ],
+            ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
             `${proto.name} detail order`,
           )
           return true

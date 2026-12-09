@@ -31,6 +31,15 @@ export interface ErrorDetail {
 }
 
 /**
+ * Structured machine-readable error identity (`google.rpc.ErrorInfo` equivalent).
+ */
+export interface ErrorInfo {
+  readonly domain: string
+  readonly reason: string
+  readonly metadata?: Readonly<Record<string, string>>
+}
+
+/**
  * Optional diagnostic metadata excluded by default for privacy.
  */
 export interface ErrorDiagnostics {
@@ -60,6 +69,7 @@ export interface GErrorJSON {
   readonly version: 1
   readonly code: Code
   readonly message: string
+  readonly info?: ErrorInfo
   readonly details: readonly ErrorDetail[]
   readonly diagnostics?: ErrorDiagnostics
   readonly cause?: ErrorCause
@@ -71,6 +81,7 @@ export interface GErrorJSON {
  */
 export interface GErrorOptions extends ErrorOptions {
   readonly code?: Code
+  readonly info?: ErrorInfo
   readonly details?: readonly ErrorDetail[]
   readonly errors?: Iterable<unknown>
 }

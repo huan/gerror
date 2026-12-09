@@ -52,6 +52,7 @@ function reconstructNode<T extends Error>(
 
   const options: GErrorOptions = {
     code: data.code,
+    ...(data.info !== undefined ? { info: data.info } : {}),
     details: data.details,
     ...(hasCause ? { cause: causeValue } : {}),
   }

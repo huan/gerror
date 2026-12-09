@@ -20,6 +20,7 @@ import {
   RetryInfoSchema,
   StatusSchema,
   toStatus,
+  upgradeJSON,
   unpackDetail,
 } from './mod.ts'
 
@@ -80,15 +81,21 @@ describe('gerror-protobuf', () => {
 
     const gerr = fromStatus(status)
     assert.equal(gerr.code, Code.FailedPrecondition)
-    assert.equal(gerr.details.length, 4)
+    assert.deepEqual(gerr.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(gerr.details.length, 3)
 
     const roundTripped = toStatus(gerr)
     const roundTrippedBytes = toBinary(StatusSchema, roundTripped)
     const finalStatus = fromBinary(StatusSchema, roundTrippedBytes)
 
     assert.equal(finalStatus.details.length, 4)
-    assert.equal(finalStatus.details[3]?.typeUrl, 'type.googleapis.com/acme.v1.OpaqueDetail')
-    assert.deepEqual(finalStatus.details[3]?.value, unknownBytes)
+    assert.equal(finalStatus.details[2]?.typeUrl, 'type.googleapis.com/acme.v1.OpaqueDetail')
+    assert.deepEqual(finalStatus.details[2]?.value, unknownBytes)
+    assert.equal(finalStatus.details[3]?.typeUrl, 'type.googleapis.com/google.rpc.ErrorInfo')
   })
 
   it('round-trips nested error causes, JsonValue causes, omitted causes, aggregates, and diagnostics', () => {
@@ -608,7 +615,12 @@ describe('gerror-protobuf', () => {
         { overflow: 'throw' },
       ),
     )
-    assert.equal(hugeRedacted.details.length, 1)
+    assert.deepEqual(hugeRedacted.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1' },
+    })
+    assert.equal(hugeRedacted.details.length, 0)
     assert.deepEqual(hugeRedacted.toJSON().cause, { kind: 'omitted', reason: 'redacted' })
 
     // Degraded minimal envelope (oversized message + cause) still reports reason: 'redacted'
@@ -727,5 +739,81 @@ describe('gerror-protobuf', () => {
       override code = 0 as never
     }
     assert.throws(() => toStatus(new BadCodeFieldSubclass('x')), TypeError)
+  })
+
+  it('round-trips err.info, preserves 2+ legacy ErrorInfo details, and supports upgradeJSON() & deprecated errorInfo()', () => {
+    const withInfo = new GError('rate limited', {
+      code: Code.ResourceExhausted,
+      info: {
+        domain: 'wechaty.dev',
+        reason: 'RATE_LIMITED',
+        metadata: { retryAfter: '5s' },
+      },
+    })
+
+    // Deprecated errorInfo() returns err.info when present
+    assert.equal(errorInfo(withInfo)?.domain, 'wechaty.dev')
+    assert.equal(errorInfo(withInfo)?.reason, 'RATE_LIMITED')
+    assert.deepEqual(errorInfo(withInfo)?.metadata, { retryAfter: '5s' })
+
+    const status = toStatus(withInfo)
+    const restored = fromStatus(status)
+    assert.deepEqual(restored.info, withInfo.info)
+    assert.equal(restored.details.length, 0)
+
+    // Two legacy ErrorInfo details stay in details[] with info === undefined
+    const firstLegacy = packDetail(ErrorInfoSchema, {
+      domain: 'wechaty.dev',
+      reason: 'REASON_ONE',
+    })
+    const secondLegacy = packDetail(ErrorInfoSchema, {
+      domain: 'wechaty.dev',
+      reason: 'REASON_TWO',
+    })
+    const twoLegacyStatus = toStatus(
+      new GError('multi-reason', {
+        code: Code.FailedPrecondition,
+        details: [firstLegacy, secondLegacy],
+      }),
+    )
+    const restoredMulti = fromStatus(twoLegacyStatus)
+    assert.equal(restoredMulti.info, undefined)
+    assert.equal(restoredMulti.details.length, 2)
+    assert.equal(errorInfo(restoredMulti)?.reason, 'REASON_ONE')
+
+    // upgradeJSON() lifts lone ErrorInfo recursively and leaves 2+ untouched
+    const legacySnapshot: GErrorJSON = {
+      version: 1,
+      code: Code.FailedPrecondition,
+      message: 'outer',
+      details: [firstLegacy],
+      cause: {
+        kind: 'error',
+        error: {
+          version: 1,
+          code: Code.InvalidArgument,
+          message: 'inner-two',
+          details: [firstLegacy, secondLegacy],
+        },
+      },
+      errors: [
+        {
+          version: 1,
+          code: Code.NotFound,
+          message: 'member-one',
+          details: [secondLegacy],
+        },
+      ],
+    }
+    const upgraded = upgradeJSON(legacySnapshot)
+    assert.deepEqual(upgraded.info, { domain: 'wechaty.dev', reason: 'REASON_ONE' })
+    assert.equal(upgraded.details.length, 0)
+    assert.equal(upgraded.cause?.kind === 'error' ? upgraded.cause.error.info : 'wrong', undefined)
+    assert.equal(upgraded.cause?.kind === 'error' ? upgraded.cause.error.details.length : -1, 2)
+    assert.deepEqual(upgraded.errors?.[0]?.info, {
+      domain: 'wechaty.dev',
+      reason: 'REASON_TWO',
+    })
+    assert.equal(upgraded.errors?.[0]?.details.length, 0)
   })
 })

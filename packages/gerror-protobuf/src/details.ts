@@ -25,10 +25,11 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import type { ErrorDetail, GError, GErrorJSON, JsonValue } from 'gerror'
+import type { ErrorDetail, ErrorInfo as CoreErrorInfo, GError, GErrorJSON, JsonValue } from 'gerror'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
+export const ERROR_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.ErrorInfo'
 export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
 export const GERROR_STACK_DETAIL_TAG = 'gerror.v1.stack'
 
@@ -153,10 +154,19 @@ export function unpackDetail<Desc extends DescMessage>(
 }
 
 /**
- * Extracts and unpacks the first `google.rpc.ErrorInfo` detail from a `GError`
- * or `GErrorJSON`, returning `undefined` when none is present.
+ * Extracts and unpacks `google.rpc.ErrorInfo` from a `GError` or `GErrorJSON`,
+ * preferring `error.info` when present and falling back to scanning `details`.
+ *
+ * @deprecated Read `err.info` directly (or call `upgradeJSON()` for legacy `GErrorJSON`).
  */
 export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
+  if (error.info !== undefined) {
+    return create(ErrorInfoSchema, {
+      domain: error.info.domain,
+      reason: error.info.reason,
+      ...(error.info.metadata !== undefined ? { metadata: { ...error.info.metadata } } : {}),
+    })
+  }
   for (const detail of error.details) {
     const unpacked = unpackDetail(detail, ErrorInfoSchema)
     if (unpacked !== undefined) {
@@ -164,6 +174,60 @@ export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
     }
   }
   return undefined
+}
+
+function toCoreErrorInfo(unpacked: ErrorInfo): CoreErrorInfo {
+  const keys = Object.keys(unpacked.metadata)
+  return {
+    domain: unpacked.domain,
+    reason: unpacked.reason,
+    ...(keys.length > 0 ? { metadata: { ...unpacked.metadata } } : {}),
+  }
+}
+
+/**
+ * Recursively upgrades legacy `GErrorJSON` snapshots by lifting a lone
+ * `type.googleapis.com/google.rpc.ErrorInfo` detail into `json.info` when
+ * `json.info` is absent. Leaves nodes with 0 or 2+ `ErrorInfo` details
+ * unchanged.
+ */
+export function upgradeJSON(json: GErrorJSON): GErrorJSON {
+  let info = json.info
+  let details = json.details
+
+  if (info === undefined) {
+    const errorInfoIndices: number[] = []
+    for (let i = 0; i < json.details.length; i += 1) {
+      if (json.details[i]?.typeUrl === ERROR_INFO_TYPE_URL) {
+        errorInfoIndices.push(i)
+      }
+    }
+    if (errorInfoIndices.length === 1) {
+      const idx = errorInfoIndices[0]!
+      const unpacked = unpackDetail(json.details[idx]!, ErrorInfoSchema)
+      if (unpacked !== undefined) {
+        info = toCoreErrorInfo(unpacked)
+        details = json.details.filter((_, i) => i !== idx)
+      }
+    }
+  }
+
+  const cause =
+    json.cause?.kind === 'error'
+      ? { kind: 'error' as const, error: upgradeJSON(json.cause.error) }
+      : json.cause
+  const errors = json.errors !== undefined ? json.errors.map(upgradeJSON) : undefined
+
+  return {
+    version: json.version,
+    code: json.code,
+    message: json.message,
+    ...(info !== undefined ? { info } : {}),
+    details,
+    ...(json.diagnostics !== undefined ? { diagnostics: json.diagnostics } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    ...(errors !== undefined ? { errors } : {}),
+  }
 }
 
 /**

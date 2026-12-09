@@ -258,4 +258,89 @@ describe('GError', () => {
     assert.throws(() => new GError('bad', { errors: 123 as never }), TypeError)
     assert.throws(() => new GError('bad', { errors: null as never }), TypeError)
   })
+
+  it('supports bounded immutable options.info, rejects conflicts, and preserves info across toJSON/fromJSON and degrade', () => {
+    const metadata = { puppetId: 'p1', step: 'login' }
+    const err = new GError('puppet not ready', {
+      code: Code.FailedPrecondition,
+      info: { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata },
+    })
+
+    // Mutating caller metadata does not affect err.info
+    metadata.puppetId = 'mutated'
+    assert.deepEqual(err.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1', step: 'login' },
+    })
+    assert.equal(Object.isFrozen(err.info), true)
+    assert.equal(Object.isFrozen(err.info?.metadata), true)
+
+    // Round-trips through toJSON / fromJSON
+    const snap = err.toJSON()
+    assert.deepEqual(snap.info, {
+      domain: 'wechaty.dev',
+      reason: 'PUPPET_NOT_READY',
+      metadata: { puppetId: 'p1', step: 'login' },
+    })
+    const restored = GError.fromJSON(snap)
+    assert.deepEqual(restored.info, err.info)
+
+    // Survives overflow: 'degrade'
+    const heavy = new GError('too large', {
+      code: Code.ResourceExhausted,
+      info: { domain: 'wechaty.dev', reason: 'RATE_LIMITED' },
+      cause: Array.from({ length: 200 }, (_, i) => i),
+    })
+    const degraded = heavy.toJSON()
+    assert.deepEqual(degraded.info, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' })
+    assert.deepEqual(degraded.cause, { kind: 'omitted', reason: 'size-limit' })
+
+    // Conflict with google.rpc.ErrorInfo detail throws TypeError in ctor and fromJSON
+    assert.throws(
+      () =>
+        new GError('conflict', {
+          info: { domain: 'd', reason: 'r' },
+          details: [{ typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo', value: '' }],
+        }),
+      TypeError,
+    )
+    assert.throws(
+      () =>
+        GError.fromJSON({
+          version: 1,
+          code: Code.Unknown,
+          message: 'conflict',
+          info: { domain: 'd', reason: 'r' },
+          details: [{ typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo', value: '' }],
+        }),
+      TypeError,
+    )
+
+    // Bounds & malformed info checks
+    assert.throws(() => new GError('bad', { info: { domain: 'd', reason: 1 as never } }), TypeError)
+    assert.throws(
+      () => new GError('bad', { info: { domain: 'd'.repeat(257), reason: 'r' } }),
+      RangeError,
+    )
+    assert.throws(
+      () => new GError('bad', { info: { domain: 'd', reason: 'r'.repeat(257) } }),
+      RangeError,
+    )
+    assert.throws(
+      () =>
+        new GError('bad', {
+          info: { domain: 'd', reason: 'r', metadata: { k: 123 as never } },
+        }),
+      TypeError,
+    )
+    const tooManyKeys: Record<string, string> = {}
+    for (let i = 0; i < 33; i += 1) {
+      tooManyKeys[`k${i}`] = 'v'
+    }
+    assert.throws(
+      () => new GError('bad', { info: { domain: 'd', reason: 'r', metadata: tooManyKeys } }),
+      RangeError,
+    )
+  })
 })

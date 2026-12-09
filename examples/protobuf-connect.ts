@@ -39,7 +39,8 @@ const status = toStatus(original)
 const wireBytes = toBinary(StatusSchema, status)
 const decoded = fromStatus(fromBinary(StatusSchema, wireBytes))
 assert.equal(decoded.code, Code.FailedPrecondition)
-assert.equal(decoded.details.length, 1)
+assert.equal(decoded.info?.reason, 'PUPPET_NOT_READY')
+assert.equal(decoded.details.length, 0)
 
 // 2. ConnectRPC ConnectError round trip
 const connectErr = toConnectError(original)

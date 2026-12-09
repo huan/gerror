@@ -105,31 +105,39 @@ jobs:
             npm publish --workspace "$name" --access public --tag "$tag"
           done
 
-      - name: Create GitHub Releases
+      - name: Create GitHub Release
         if: always() && needs.verify.result == 'success'
         continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version="$(node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            console.log(JSON.parse(readFileSync("packages/gerror/package.json", "utf8")).version)
+          ')"
+
           for pkg in gerror gerror-protobuf gerror-connect; do
-            manifest="packages/$pkg/package.json"
-            read -r name version < <(node --input-type=module -e '
-              import { readFileSync } from "node:fs"
-              const { name, version } = JSON.parse(readFileSync(process.argv[1], "utf8"))
-              console.log(name, version)
-            ' "$manifest")
-            tag_name="${name}@${version}"
-            if npm view "$name@$version" version >/dev/null 2>&1 && ! gh release view "$tag_name" >/dev/null 2>&1; then
-              target="$(npm view "$name@$version" gitHead 2>/dev/null || true)"
-              if [[ -z $target ]]; then
-                echo "::warning::No gitHead recorded on npm for $name@$version, skipping release creation."
-                continue
-              fi
-              prerelease_flag=""
-              if [[ ${version%%+*} == *-* ]]; then
-                prerelease_flag="--prerelease"
-              fi
-              gh release create "$tag_name" --target "$target" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release for $tag_name"
+            if ! npm view "$pkg@$version" version >/dev/null 2>&1; then
+              echo "::warning::$pkg@$version is not published on npm yet, skipping GitHub Release."
+              exit 0
             fi
           done
+
+          tag_name="v${version}"
+          if gh release view "$tag_name" >/dev/null 2>&1; then
+            echo "$tag_name already exists, skipping release creation."
+            exit 0
+          fi
+
+          target="$(npm view "gerror@$version" gitHead 2>/dev/null || true)"
+          if [[ -z $target ]]; then
+            echo "::warning::No gitHead recorded on npm for gerror@$version, skipping release creation."
+            exit 0
+          fi
+
+          prerelease_flag=""
+          if [[ ${version%%+*} == *-* ]]; then
+            prerelease_flag="--prerelease"
+          fi
+          gh release create "$tag_name" --target "$target" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release $tag_name"

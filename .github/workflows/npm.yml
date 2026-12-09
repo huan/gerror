@@ -1,6 +1,9 @@
 name: NPM
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -59,13 +62,52 @@ jobs:
       - name: Examples, Pack, Interop & Browser Tests
         run: npm run test:examples && npm run test:pack && npm run test:interop && npm run test:browser
 
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    name: Publish (Trusted Publishing)
+      - name: Pack workspace tarballs for consumer matrix
+        run: |
+          mkdir -p dist-tarballs
+          for pkg in gerror gerror-protobuf gerror-connect; do
+            npm pack --workspace "$pkg" --pack-destination dist-tarballs >/dev/null
+          done
+
+      - name: Upload packed tarballs
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-tarballs
+          path: dist-tarballs/*.tgz
+          retention-days: 1
+
+  pack-consumer:
+    name: Packed Consumer (Node ${{ matrix.node-version }})
     needs: [verify]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22.0.0', '24']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Download packed tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: workspace-tarballs
+          path: dist-tarballs
+
+      - name: Verify packed tarballs on Node ${{ matrix.node-version }}
+        run: bash scripts/verify-tarballs.sh dist-tarballs
+
+  publish:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    name: Publish (Trusted Publishing)
+    needs: [verify, pack-consumer]
+    runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@v4
@@ -121,48 +163,154 @@ jobs:
             npm publish --workspace "$name" --access public --tag "$tag"
           done
 
-      - name: Create GitHub Release
-        if: always() && needs.verify.result == 'success'
-        continue-on-error: true
+      - name: Verify published npm packages and dist-tags
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(node --input-type=module -e '
-            import { readFileSync } from "node:fs"
-            console.log(JSON.parse(readFileSync("packages/gerror/package.json", "utf8")).version)
-          ')"
-
+          expected_head=""
           for pkg in gerror gerror-protobuf gerror-connect; do
-            if ! npm view "$pkg@$version" version >/dev/null 2>&1; then
-              echo "::warning::$pkg@$version is not published on npm yet, skipping GitHub Release."
-              exit 0
+            manifest="packages/$pkg/package.json"
+            read -r name version < <(node --input-type=module -e '
+              import { readFileSync } from "node:fs"
+              const { name, version } = JSON.parse(readFileSync(process.argv[1], "utf8"))
+              console.log(name, version)
+            ' "$manifest")
+
+            tag=latest
+            if [[ ${version%%+*} == *-* ]]; then
+              tag=next
             fi
+
+            actual_version="$(npm view "$name@$version" version 2>/dev/null || true)"
+            if [[ $actual_version != "$version" ]]; then
+              echo "::error::Published version check failed for $name@$version (got '$actual_version')"
+              exit 1
+            fi
+
+            dist_tag_version="$(npm view "$name" "dist-tags.$tag" 2>/dev/null || true)"
+            if [[ $dist_tag_version != "$version" ]]; then
+              echo "::error::Expected $name dist-tags.$tag to equal $version, got '$dist_tag_version'"
+              exit 1
+            fi
+
+            pkg_head="$(npm view "$name@$version" gitHead 2>/dev/null || true)"
+            if [[ -z $pkg_head ]]; then
+              echo "::error::No gitHead recorded on npm for $name@$version"
+              exit 1
+            fi
+            if [[ -z $expected_head ]]; then
+              expected_head="$pkg_head"
+            elif [[ $pkg_head != "$expected_head" ]]; then
+              echo "::error::gitHead mismatch across packages ($expected_head vs $pkg_head for $name@$version)"
+              exit 1
+            fi
+            echo "Verified $name@$version (dist-tags.$tag=$dist_tag_version, gitHead=$pkg_head)"
           done
 
-          tag_name="v${version}"
-          if gh release view "$tag_name" >/dev/null 2>&1; then
-            echo "$tag_name already exists, skipping release creation."
-            exit 0
-          fi
+  release:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    name: Create & Verify GitHub Release
+    needs: [verify, pack-consumer, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Create and verify lockstep GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(node --input-type=module -e '
+            import assert from "node:assert/strict"
+            import { readFileSync } from "node:fs"
+            const versions = ["gerror", "gerror-protobuf", "gerror-connect"].map((pkg) =>
+              JSON.parse(readFileSync(`packages/${pkg}/package.json`, "utf8")).version
+            )
+            for (const v of versions) {
+              assert.equal(v, versions[0], `Version mismatch: ${v} vs ${versions[0]}`)
+            }
+            console.log(versions[0])
+          ')"
 
           target=""
           for pkg in gerror gerror-protobuf gerror-connect; do
+            if ! npm view "$pkg@$version" version >/dev/null 2>&1; then
+              echo "::error::$pkg@$version is not published on npm"
+              exit 1
+            fi
             pkg_head="$(npm view "$pkg@$version" gitHead 2>/dev/null || true)"
             if [[ -z $pkg_head ]]; then
-              echo "::warning::No gitHead recorded on npm for $pkg@$version, skipping release creation."
-              exit 0
+              echo "::error::No gitHead recorded on npm for $pkg@$version"
+              exit 1
             fi
             if [[ -z $target ]]; then
               target="$pkg_head"
             elif [[ $pkg_head != "$target" ]]; then
-              echo "::warning::gitHead mismatch across packages ($target vs $pkg_head for $pkg@$version), skipping single lockstep release."
-              exit 0
+              echo "::error::gitHead mismatch across packages ($target vs $pkg_head for $pkg@$version)"
+              exit 1
             fi
           done
 
+          tag_name="v${version}"
+          expected_prerelease="false"
           prerelease_flag=""
           if [[ ${version%%+*} == *-* ]]; then
+            expected_prerelease="true"
             prerelease_flag="--prerelease"
           fi
-          gh release create "$tag_name" --target "$target" --title "$tag_name" --generate-notes $prerelease_flag || echo "::warning::Failed to create release $tag_name"
+
+          release_err="$(mktemp)"
+          trap 'rm -f "$release_err"' EXIT
+
+          if ! release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag_name}" 2>"$release_err")"; then
+            if grep -q "HTTP 404" "$release_err"; then
+              echo "Release $tag_name does not exist yet; creating against $target..."
+              gh release create "$tag_name" --target "$target" --title "$tag_name" --generate-notes $prerelease_flag
+            else
+              echo "::error::Failed to query release $tag_name (not a 404):"
+              cat "$release_err" >&2
+              exit 1
+            fi
+          fi
+
+          # Verify full release invariant (both after creation and on rerun)
+          release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag_name}")"
+          is_draft="$(printf '%s' "$release_json" | node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            console.log(String(JSON.parse(readFileSync(0, "utf8")).draft))
+          ')"
+          is_prerelease="$(printf '%s' "$release_json" | node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            console.log(String(JSON.parse(readFileSync(0, "utf8")).prerelease))
+          ')"
+
+          if [[ $is_draft != "false" ]]; then
+            echo "::error::Release $tag_name must not be a draft (draft=$is_draft)"
+            exit 1
+          fi
+          if [[ $is_prerelease != "$expected_prerelease" ]]; then
+            echo "::error::Release $tag_name prerelease=$is_prerelease, expected $expected_prerelease"
+            exit 1
+          fi
+
+          ref_json="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag_name}")"
+          read -r obj_type obj_sha < <(printf '%s' "$ref_json" | node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            const { object } = JSON.parse(readFileSync(0, "utf8"))
+            console.log(object.type, object.sha)
+          ')
+
+          resolved_sha="$obj_sha"
+          if [[ $obj_type == "tag" ]]; then
+            resolved_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${obj_sha}" --jq '.object.sha')"
+          fi
+
+          if [[ $resolved_sha != "$target" ]]; then
+            echo "::error::Tag $tag_name resolves to $resolved_sha, expected npm gitHead $target"
+            exit 1
+          fi
+
+          echo "Verified GitHub Release $tag_name (draft=$is_draft, prerelease=$is_prerelease, commit=$resolved_sha)"

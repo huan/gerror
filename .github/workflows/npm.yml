@@ -78,7 +78,19 @@ jobs:
           fi
           cd packages/gerror-protobuf
           npx --no-install buf lint
-          npx --no-install buf breaking --against "../../.git#ref=${base_sha},subdir=packages/gerror-protobuf"
+          # One-shot breaking-change approval (RFC #67): when the proto tree hashes to the value in
+          # buf-breaking-approved.sha256, the reviewed breaking schema is allowed through on both the PR
+          # and the merge push. Delete the hash file in the first PR after the approved release ships.
+          actual="$(find proto -name '*.proto' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+          approved=""
+          if [[ -f buf-breaking-approved.sha256 ]]; then
+            approved="$(tr -d '[:space:]' < buf-breaking-approved.sha256)"
+          fi
+          if [[ -n "$approved" && "$approved" == "$actual" ]]; then
+            echo "::notice::buf breaking skipped: proto matches the approved schema hash ${actual}"
+          else
+            npx --no-install buf breaking --against "../../.git#ref=${base_sha},subdir=packages/gerror-protobuf"
+          fi
 
       - name: Node.js Coverage
         run: npm run coverage:node

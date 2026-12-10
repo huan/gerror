@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7.0] - 2026-12-10
+
+**Semver note:** this minor release contains breaking TypeScript and wire changes. It is a deliberate exception, approved in [#67](https://github.com/huan/gerror/issues/67), because gerror v2 has no external developers yet (Wechaty, its only consumer, upgrades in step). There is no 2.6.0. Mixed 2.x and 2.7 peers are unsupported: decoding serialized `google.rpc.Status` bytes across 2.5 and 2.7 can throw, **or it can succeed with silently changed data** (for example, a 2.7 `diagnostics.name` read by 2.5 decodes as `"\n\tTypeError"`). A successful decode therefore cannot tell you which schema the producer used. Upgrade every client and server together, and drain stored or replayed `Status` bytes (queues, caches, logs) written by older versions. `GErrorJSON` v1 is a separate format and is unchanged.
+
+### Changed
+- **Breaking (wire): `gerror.v1.ErrorContext` redesigned from scratch (`#67`):** It now maps one-to-one onto `GErrorJSON`: `ErrorContext { Diagnostics diagnostics = 1; oneof cause { google.rpc.Status error = 2; google.protobuf.Value value = 3; OmittedReason omitted = 4; } repeated google.rpc.Status errors = 5; }`, with `Diagnostics { optional string name; optional string stack; oneof original_code { double number; string text; } }` and a top-level `OmittedReason` enum. Numeric `originalCode` values travel as `double` and come back as numbers (previously non-`int32` numbers came back as strings).
+- **Breaking (wire): stacks move into `ErrorContext.diagnostics`:** `toStatus()` no longer emits a `google.rpc.DebugInfo` tagged `"gerror.v1.stack"`. `fromStatus()` no longer reserves or rejects any `DebugInfo`; every `DebugInfo` (including one with the old tag) is an ordinary application detail.
+- **`gerror-connect` forwards every detail as raw bytes:** `toConnectError()` sends each `Status` detail as `{ type, value }`, identical on the gRPC, gRPC-Web and Connect transports. `ConnectErrorOptions` is now `SerializationOptions`.
+- **Malformed `ErrorContext` throws `TypeError`:** a detail whose bytes don't decode throws `TypeError('Malformed gerror.v1.ErrorContext detail', { cause })` (it was a `RangeError` or plain `Error` from the decoder), so `fromConnectError(..., { onInvalid: 'fallback' })` degrades it. A nonfinite `original_code.number` also throws `TypeError`.
+- **Lockstep peers `^2.7.0`:** `gerror-protobuf` and `gerror-connect` require `gerror` (and `gerror-protobuf`) `^2.7.0`.
+
+### Removed
+- **Breaking: `createGErrorRegistry()` from `gerror-protobuf` and the `registry` option from `gerror-connect`:** Details no longer need a schema registry. For readable output use `fromStatus(status).toJSON()`; to read a typed detail use `unpackDetail(detail, Schema)`.
+- **Breaking: `ErrorContextSchema`, `ErrorContext`, `OmittedCauseSchema`, `OmittedCause` and `OmittedCause_Reason` exports:** `ErrorContext` is an internal wire format. Non-TypeScript peers generate it from the BSR module `buf.build/wechaty/gerror` (label `v2.7.0`).
+- **Breaking: `upgradeJSON()` from `gerror-protobuf`:** It migrated 2.1-era `GErrorJSON` with `google.rpc.ErrorInfo` in `details`; no such snapshots exist outside development.
+
+### CI
+- `buf breaking` is skipped only when the `.proto` tree matches `packages/gerror-protobuf/buf-breaking-approved.sha256` (one-shot approval of this schema; `buf lint` always runs). The file is removed after 2.7.0 is verified on the BSR.
+
 ## [2.5.0] - 2026-12-10
 
 ### Added

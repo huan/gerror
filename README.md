@@ -180,24 +180,12 @@ err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { pup
 - Identity has one home: passing `info` together with a `google.rpc.ErrorInfo`
   entry in `details` throws `TypeError`.
 
-**Migrating from `ErrorInfo` in `details` (2.1 and earlier).** A lone
-`ErrorInfo` detail without `info` is still accepted. Prefer `info` for new
-code. Receivers changed in 2.2.0: `fromStatus()` and `fromConnectError()`
-move a lone canonical `ErrorInfo` out of `details` into `info`, so code that
-scans `err.details` for it finds nothing; read `err.info` (or use
-`unpackDetail(detail, ErrorInfoSchema)` when 2+ `ErrorInfo` details are present).
-For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
-`gerror-protobuf` (which takes a parsed `GErrorJSON` object) before
-`GError.fromJSON()` to move a lone representable legacy detail into `info` on each
-node. A 2.1.0 JSON reader accepts the new snapshot but ignores `info`.
-
-```ts
-import { GError } from 'gerror'
-import { upgradeJSON } from 'gerror-protobuf'
-
-const err = GError.fromJSON(upgradeJSON(JSON.parse(storedJson)))
-err.info?.reason
-```
+**`ErrorInfo` on the wire.** `toStatus()` and `toConnectError()` send `info` as
+one standard `google.rpc.ErrorInfo` detail. On decode, `fromStatus()` and
+`fromConnectError()` lift a lone canonical `ErrorInfo` detail into `info`; when
+2+ `ErrorInfo` details arrive they stay in `details` (read them with
+`unpackDetail(detail, ErrorInfoSchema)`). `GErrorJSON` has no such lift:
+`GError.fromJSON()` reads `info` only from the `info` field.
 
 ### 5. Protobuf `google.rpc.Status` & ConnectRPC v2
 

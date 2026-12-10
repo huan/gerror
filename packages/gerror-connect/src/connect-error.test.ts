@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { create, createRegistry, toBinary } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { file_google_protobuf_empty } from '@bufbuild/protobuf/wkt'
 import {
   Code as ConnectCode,
@@ -20,6 +20,7 @@ import { createTransport as createGrpcTransport } from '@connectrpc/connect/prot
 import { createTransport as createGrpcWebTransport } from '@connectrpc/connect/protocol-grpc-web'
 import { Code, GError } from 'gerror'
 import {
+  DebugInfoSchema,
   ErrorInfoSchema,
   fromStatus,
   packDetail,
@@ -316,17 +317,23 @@ describe('gerror-connect', () => {
     assert.equal((restoredAgg.cause as GError).message, 'local agg cause')
   })
 
-  it('supports passing a custom Registry in toConnectError() options without dropping ErrorContext', () => {
-    const customRegistry = createRegistry(file_google_protobuf_empty)
-    const err = new GError('custom registry', {
+  it('forwards every detail as raw bytes and redacts the wire cause by default', () => {
+    const err = new GError('raw details', {
       code: Code.InvalidArgument,
       cause: { field: 'email' },
+      details: [packDetail(RetryInfoSchema, { retryDelay: { seconds: 1n } })],
     })
-    const connectErr = toConnectError(err, { registry: customRegistry, cause: 'include' })
+    const connectErr = toConnectError(err, { cause: 'include' })
+    // No schema registry: every ConnectRPC detail is a raw { type, value } entry
+    assert.equal(
+      connectErr.details.every((d) => !('desc' in d)),
+      true,
+    )
     const restored = fromConnectError(connectErr)
     assert.equal(restored.code, Code.InvalidArgument)
-    assert.equal(restored.message, 'custom registry')
+    assert.equal(restored.message, 'raw details')
     assert.deepEqual(restored.cause, { field: 'email' })
+    assert.deepEqual(restored.details, err.details)
 
     // Default toConnectError() redacts wire cause while preserving local connectError.cause
     const dbCause = new Error('database detail')
@@ -364,9 +371,14 @@ describe('gerror-connect', () => {
       details: [
         { typeUrl: 'type.googleapis.com/acme.CustomFirst', value: 'AQI=' },
         packDetail(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' }),
+        { typeUrl: 'type.googleapis.com/acme.CustomFirst', value: 'BQYH' },
+        packDetail(DebugInfoSchema, { detail: 'gerror.v1.stack', stackEntries: ['opaque:1'] }),
         { typeUrl: 'type.googleapis.com/acme.CustomLast', value: 'BAM=' },
       ],
     })
+    // Opaque user details (all but the lifted ErrorInfo) must survive byte for byte, in order,
+    // including repeated details of the same type and a DebugInfo carrying the retired 2.x tag
+    const opaqueDetails = origin.details.filter((d) => !d.typeUrl.endsWith('/google.rpc.ErrorInfo'))
 
     const hop1Transport = createRouterTransport(({ service }) => {
       service(svc as never, {
@@ -404,10 +416,7 @@ describe('gerror-connect', () => {
           domain: 'wechaty.dev',
           reason: 'RATE_LIMITED',
         })
-        assert.deepEqual(
-          gerr.details.map((d) => d.typeUrl),
-          ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
-        )
+        assert.deepEqual(gerr.details, opaqueDetails)
         return true
       },
     )
@@ -469,9 +478,9 @@ describe('gerror-connect', () => {
           assert.equal(gerr.code, Code.Unavailable, `${proto.name} code`)
           assert.deepEqual(gerr.info, { domain: 'wechaty.dev', reason: 'RATE_LIMITED' })
           assert.deepEqual(
-            gerr.details.map((d) => d.typeUrl),
-            ['type.googleapis.com/acme.CustomFirst', 'type.googleapis.com/acme.CustomLast'],
-            `${proto.name} detail order`,
+            gerr.details,
+            opaqueDetails,
+            `${proto.name} opaque detail bytes and order`,
           )
           return true
         },
@@ -548,8 +557,8 @@ describe('gerror-connect', () => {
       type: 'gerror.v1.ErrorContext',
       value: new Uint8Array([0xff, 0xff]),
     })
-    assert.throws(() => fromConnectError(mixedInvalid), RangeError)
-    assert.throws(() => fromConnectError(mixedInvalid, { onInvalid: undefined }), RangeError)
+    assert.throws(() => fromConnectError(mixedInvalid), TypeError)
+    assert.throws(() => fromConnectError(mixedInvalid, { onInvalid: undefined }), TypeError)
 
     const mixedFallback = fromConnectError(mixedInvalid, { onInvalid: 'fallback' })
     assert.equal(mixedFallback.code, Code.Unavailable)
@@ -832,5 +841,21 @@ describe('gerror-connect', () => {
     })
     assert.equal(fromConnectError(noWireCause).cause, 'local-once')
     assert.equal(localReads, 1)
+  })
+
+  it('treats a malformed ErrorContext as a TypeError in strict mode and degrades it under fallback', () => {
+    for (const value of [Uint8Array.of(0x0c), Uint8Array.of(0x0a, 0x05, 0x01)]) {
+      const malformed = new ConnectError('upstream failed', ConnectCode.Unavailable)
+      malformed.details.push({ type: 'gerror.v1.ErrorContext', value })
+      assert.throws(
+        () => fromConnectError(malformed),
+        (err: unknown) =>
+          err instanceof TypeError && err.message === 'Malformed gerror.v1.ErrorContext detail',
+      )
+      const degraded = fromConnectError(malformed, { onInvalid: 'fallback' })
+      assert.equal(degraded.code, Code.Unavailable)
+      assert.equal(degraded.message, 'upstream failed')
+      assert.deepEqual(degraded.details, [])
+    }
   })
 })

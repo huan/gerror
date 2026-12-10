@@ -7,19 +7,13 @@
  * `metadata` (`Headers`) isolated from error details.
  */
 
-import { create, type DescMessage, type Registry, toBinary } from '@bufbuild/protobuf'
-import { type Any, AnySchema, anyUnpack } from '@bufbuild/protobuf/wkt'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { type Any, AnySchema } from '@bufbuild/protobuf/wkt'
 import { type Code as ConnectCode, ConnectError } from '@connectrpc/connect'
 import { Code, GError, type SerializationOptions } from 'gerror'
 import { DEFAULT_MAX_MESSAGE_BYTES } from 'gerror/limits'
-import { createGErrorRegistry, fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
+import { fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
 
-type OutgoingDetail = {
-  desc: DescMessage
-  value: Record<string, unknown>
-}
-
-const defaultRegistry = createGErrorRegistry()
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
@@ -48,9 +42,8 @@ function isCanonicalCode(code: unknown): code is Code {
   return typeof code === 'number' && Number.isInteger(code) && code >= 1 && code <= 16
 }
 
-export interface ConnectErrorOptions extends SerializationOptions {
-  readonly registry?: Registry
-}
+/** Options for `toConnectError()`: the same `SerializationOptions` as `toStatus()`. */
+export type ConnectErrorOptions = SerializationOptions
 
 export interface FromConnectErrorOptions {
   readonly onInvalid?: 'throw' | 'fallback'
@@ -59,11 +52,8 @@ export interface FromConnectErrorOptions {
 /**
  * Converts any `unknown` error into a `ConnectError` using `toStatus()`.
  *
- * Known Protobuf detail schemas registered in `options.registry` or
- * `createGErrorRegistry()` (including `gerror.v1.ErrorContext` and standard
- * `google.rpc.*` details) are unpacked into ConnectRPC `OutgoingDetail` entries.
- * Unregistered `Any` details are forwarded as raw `IncomingDetail` entries
- * (`type` + `value` bytes). Note: ConnectRPC detail entries carry Protobuf type
+ * Every `google.rpc.Status` detail is forwarded as a raw ConnectRPC detail
+ * (`type` + `value` bytes), preserving opaque bytes and order. Note: ConnectRPC detail entries carry Protobuf type
  * names without custom URL prefixes, so custom `typeUrl` prefixes normalize to
  * `type.googleapis.com/<typeName>` across a Connect hop.
  *
@@ -72,7 +62,7 @@ export interface FromConnectErrorOptions {
  * is explicitly passed; local `connectError.cause` is still preserved).
  *
  * Non-`GError`, non-`ConnectError` inputs are mapped to `Code.Internal` with
- * message `'internal error'` on the wire (using origin-free `GError.fromData`
+ * message `'internal error'` on the wire (using origin-free `GError.fromJSON`
  * so no local stack leaks even under `{ diagnostics: 'include' }`) and the
  * original value attached locally as `connectError.cause`.
  *
@@ -119,26 +109,12 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
     overflow: effectiveOverflow,
     cause: effectiveCause,
   })
-  const orderedDetails: Array<OutgoingDetail | { type: string; value: Uint8Array }> = []
-
-  for (const any of status.details) {
-    const typeName = typeNameFromUrl(any.typeUrl)
-    const desc = options?.registry?.getMessage(typeName) ?? defaultRegistry.getMessage(typeName)
-    if (desc !== undefined) {
-      const unpacked = anyUnpack(any, desc)
-      if (unpacked !== undefined) {
-        orderedDetails.push({
-          desc,
-          value: unpacked as unknown as Record<string, unknown>,
-        })
-        continue
-      }
-    }
-    orderedDetails.push({
-      type: typeName,
-      value: any.value,
-    })
-  }
+  // Forward every detail as raw `{ type, value }` bytes. connect-es encodes these identically to
+  // typed details on Connect, gRPC and gRPC-Web, and raw forwarding keeps opaque bytes and order.
+  const wireDetails = status.details.map((any) => ({
+    type: typeNameFromUrl(any.typeUrl),
+    value: any.value,
+  }))
 
   const connectError = new ConnectError(
     status.message,
@@ -157,7 +133,7 @@ export function toConnectError(error: unknown, options?: ConnectErrorOptions): C
           ? gerror.cause
           : undefined,
   )
-  for (const detail of orderedDetails) {
+  for (const detail of wireDetails) {
     connectError.details.push(detail)
   }
   return connectError

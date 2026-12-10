@@ -1,19 +1,13 @@
 /**
  * Public entry point for `gerror-protobuf`.
  *
- * Exports `toStatus`, `fromStatus`, `packDetail`, `unpackDetail`, `upgradeJSON`,
- * `createGErrorRegistry`, and the generated Protobuf-ES v2 schemas and types
- * for `google.rpc.Status`, `gerror.v1.ErrorContext`, and standard Google RPC
- * error details.
+ * Exports `toStatus`, `fromStatus`, `packDetail`, and `unpackDetail`, plus the
+ * generated Protobuf-ES v2 schemas and types for `google.rpc.Status` and the
+ * standard Google RPC error details. The `gerror.v1.ErrorContext` wire message
+ * stays internal: `toStatus()` and `fromStatus()` are its only supported readers
+ * and writers.
  */
 
-export {
-  ErrorContextSchema,
-  type ErrorContext,
-  OmittedCauseSchema,
-  type OmittedCause,
-  OmittedCause_Reason,
-} from './generated/gerror/v1/error_context_pb.ts'
 export {
   BadRequestSchema,
   type BadRequest,
@@ -37,6 +31,5 @@ export {
   type RetryInfo,
 } from './generated/google/rpc/error_details_pb.ts'
 export { StatusSchema, type Status } from './generated/google/rpc/status_pb.ts'
-export { packDetail, unpackDetail, upgradeJSON } from './details.ts'
-export { createGErrorRegistry } from './registry.ts'
+export { packDetail, unpackDetail } from './details.ts'
 export { fromStatus, toStatus } from './status.ts'

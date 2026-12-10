@@ -60,7 +60,7 @@ describe('Python <-> TypeScript google.rpc.Status & GErrorJSON interoperability'
     assert.equal((fromPy.cause as GError).code, Code.Unavailable)
     assert.equal((fromPy.cause as GError).message, 'gateway offline')
 
-    // 2. TS emits Status -> Python decodes & verifies ErrorInfo, RetryInfo.retry_delay, and ErrorContext.error_cause
+    // 2. TS emits Status -> Python decodes & verifies ErrorInfo, RetryInfo.retry_delay, and ErrorContext.error (diagnostics omitted by default)
     const tsErr = new GError('ts status wire', {
       code: Code.FailedPrecondition,
       info: {

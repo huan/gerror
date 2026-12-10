@@ -1,6 +1,6 @@
 # gerror-protobuf
 
-Bidirectional `GError` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](https://github.com/bufbuild/protobuf-es) and `gerror.v1.ErrorContext`.
+Bidirectional `GError` <-> `google.rpc.Status` adapter using [Protobuf-ES v2](https://github.com/bufbuild/protobuf-es). gerror's own fields (`diagnostics`, `cause`, `errors`) travel in one internal `gerror.v1.ErrorContext` detail per node, published on the BSR as [`buf.build/wechaty/gerror`](https://buf.build/wechaty/gerror) for non-TypeScript peers.
 
 ## Installation
 
@@ -15,17 +15,15 @@ npm install gerror gerror-protobuf @bufbuild/protobuf
 | API | Role | Notes |
 |---|---|---|
 | `toStatus(error, options?)` | Encode `GError` -> `google.rpc.Status` | Defaults `cause: 'redact'`, `overflow: 'degrade'`; non-`GError` maps to `Code.Internal` / `'internal error'` |
-| `fromStatus(status, options?)` | Decode `google.rpc.Status` -> `GError` | Enforces `ValidationOptions` budgets & rejects `OK` (`0`) or duplicate `ErrorContext` |
+| `fromStatus(status, options?)` | Decode `google.rpc.Status` -> `GError` | Enforces `ValidationOptions` budgets & rejects `OK` (`0`) or a duplicate or malformed `ErrorContext` (`TypeError`) |
 | `packDetail(schema, value)` | Pack a Protobuf detail -> `{ typeUrl, value }` | Use in `new GError(..., { details: [...] })` |
 | `unpackDetail(detail, schema)` | Unpack a single `ErrorDetail` -> typed message | Returns `undefined` when `typeUrl` doesn't match `schema.typeName` |
-| `upgradeJSON(json)` | Upgrade legacy `GErrorJSON` snapshots | Lifts a lone `google.rpc.ErrorInfo` detail into `json.info` (leaves 2+ in `details`) |
-| `createGErrorRegistry(...extraFiles)` | Create a Protobuf-ES v2 `Registry` | Preloaded with `gerror.v1.ErrorContext` + 10 standard `google.rpc.*` detail schemas |
 
 **Migrating from `errorInfo()` (removed in 2.4.0):** Read `err.info` directly for `domain`/`reason`. If you need a generated protobuf `ErrorInfo` message (e.g., for `toBinary(ErrorInfoSchema, ...)`), construct `create(ErrorInfoSchema, err.info)` when `err.info !== undefined`; if `err.info` is absent (e.g., a legacy `GError` constructed with a packed `ErrorInfo` detail or 2+ duplicates), scan `err.details` with `unpackDetail(detail, ErrorInfoSchema)`.
 
 **Foreign copies:** A `GError` from another installed `gerror` copy is not `GError.isGError()`, so it fails closed like any non-`GError`. `toStatus(GError.from(error))` bridges such copies and keeps their `code` and `info`, but `GError.from()` also turns a plain `Error` into `Code.Unknown` with its message, which then goes on the wire: use it only where sending those messages is acceptable.
 
-Re-exported schemas & types: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, `OmittedCause_Reason`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `HelpSchema`, `LocalizedMessageSchema`).
+Re-exported schemas & types: `StatusSchema` and the 10 standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `HelpSchema`, `LocalizedMessageSchema`).
 
 ## Quick Start
 
@@ -80,19 +78,16 @@ console.log(restored.toJSON().cause) // { kind: 'omitted', reason: 'redacted' }
 console.log(restored.diagnostics) // undefined
 ```
 
-### 3. ProtoJSON Serialization with `createGErrorRegistry()`
+### 3. Readable JSON
+
+The readable form of an error is `GErrorJSON`, not ProtoJSON: decode the `Status` and call `toJSON()`.
 
 ```ts
-import { fromJson, toJson } from '@bufbuild/protobuf'
 import { Code, GError } from 'gerror'
-import { createGErrorRegistry, fromStatus, StatusSchema, toStatus } from 'gerror-protobuf'
+import { fromStatus, toStatus } from 'gerror-protobuf'
 
-const registry = createGErrorRegistry()
 const status = toStatus(new GError('Forbidden', { code: Code.PermissionDenied }))
-
-const json = toJson(StatusSchema, status, { registry })
-const restored = fromStatus(fromJson(StatusSchema, json, { registry }))
-console.log(restored.code === Code.PermissionDenied) // true
+console.log(JSON.stringify(fromStatus(status))) // {"version":1,"code":7,"message":"Forbidden",...}
 ```
 
 ### 4. Encoding from an Existing `GErrorJSON` Snapshot

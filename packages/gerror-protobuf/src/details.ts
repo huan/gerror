@@ -25,25 +25,17 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import { type ErrorDetail, type GErrorInfo, GError, type GErrorJSON, type JsonValue } from 'gerror'
-import {
-  DEFAULT_MAX_DETAIL_BYTES,
-  DEFAULT_MAX_DETAILS,
-  HARD_CAP_MAX_DEPTH,
-  HARD_CAP_MAX_NODES,
-} from 'gerror/limits'
+import { type ErrorDetail, type GErrorInfo, GError, type JsonValue } from 'gerror'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
 export const ERROR_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.ErrorInfo'
-export const DEBUG_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.DebugInfo'
 
 export function isErrorInfoTypeUrl(typeUrl: string): boolean {
   const slashIdx = typeUrl.lastIndexOf('/')
   const typeName = slashIdx >= 0 ? typeUrl.slice(slashIdx + 1) : typeUrl
   return typeName === ErrorInfoSchema.typeName
 }
-export const GERROR_STACK_DETAIL_TAG = 'gerror.v1.stack'
 
 const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
@@ -191,141 +183,6 @@ export function tryLiftErrorInfoBytes(bytes: Uint8Array): GErrorInfo | undefined
     return new GError('', { info: candidate }).info
   } catch {
     return undefined
-  }
-}
-
-function isPlainRecordObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false
-  }
-  const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
-}
-
-/**
- * Recursively upgrades legacy `GErrorJSON` snapshots by lifting a lone
- * canonical `type.googleapis.com/google.rpc.ErrorInfo` detail into `json.info`
- * when `json.info` is absent and the detail can be represented faithfully
- * without loss. Leaves nodes with 0, 2+, custom-prefix, or unrepresentable
- * `ErrorInfo` details (as well as malformed nodes) unchanged so
- * `GError.fromJSON()` reports the exact validation error. Returns canonical
- * `GErrorJSON` keys (dropping unknown root properties, matching `fromJSON()`).
- */
-export function upgradeJSON(json: GErrorJSON): GErrorJSON {
-  return upgradeNode(json, 0, { remainingNodes: HARD_CAP_MAX_NODES })
-}
-
-function readOwn(obj: Record<string, unknown>, key: string): unknown {
-  return Object.hasOwn(obj, key) ? obj[key] : undefined
-}
-
-function upgradeNode(
-  json: GErrorJSON,
-  depth: number,
-  budget: { remainingNodes: number },
-): GErrorJSON {
-  if (depth > HARD_CAP_MAX_DEPTH || budget.remainingNodes <= 0) {
-    throw new RangeError('upgradeJSON exceeds the GError tree depth or node limit')
-  }
-  budget.remainingNodes -= 1
-  if (!isPlainRecordObject(json)) {
-    return json
-  }
-  const rawVersion = readOwn(json, 'version')
-  const rawCode = readOwn(json, 'code')
-  const rawMessage = readOwn(json, 'message')
-  const rawDetails = readOwn(json, 'details')
-  const rawErrors = readOwn(json, 'errors')
-  const rawCause = readOwn(json, 'cause')
-  const rawInfo = readOwn(json, 'info')
-  const rawDiagnostics = readOwn(json, 'diagnostics')
-
-  if (
-    typeof rawVersion !== 'number' ||
-    typeof rawCode !== 'number' ||
-    typeof rawMessage !== 'string' ||
-    !Array.isArray(rawDetails) ||
-    rawDetails.length > DEFAULT_MAX_DETAILS ||
-    (rawErrors !== undefined && !Array.isArray(rawErrors)) ||
-    (rawCause !== undefined && !isPlainRecordObject(rawCause))
-  ) {
-    return json
-  }
-  let info = rawInfo as GErrorJSON['info']
-  let details = rawDetails as GErrorJSON['details']
-
-  if (info === undefined) {
-    const errorInfoIndices: number[] = []
-    let hasSparseHole = false
-    for (let i = 0; i < rawDetails.length; i += 1) {
-      if (!Object.hasOwn(rawDetails, i)) {
-        hasSparseHole = true
-        break
-      }
-      const entry = rawDetails[i]
-      const entryTypeUrl = isPlainRecordObject(entry) ? readOwn(entry, 'typeUrl') : undefined
-      if (typeof entryTypeUrl === 'string' && isErrorInfoTypeUrl(entryTypeUrl)) {
-        errorInfoIndices.push(i)
-      }
-    }
-    if (!hasSparseHole && errorInfoIndices.length === 1) {
-      const idx = errorInfoIndices[0]!
-      const candidate = rawDetails[idx]
-      if (
-        isPlainRecordObject(candidate) &&
-        Object.keys(candidate).length === 2 &&
-        readOwn(candidate, 'typeUrl') === ERROR_INFO_TYPE_URL
-      ) {
-        const candidateValue = readOwn(candidate, 'value')
-        if (typeof candidateValue === 'string') {
-          try {
-            const bytes = base64ToBytes(candidateValue)
-            if (bytes.byteLength <= DEFAULT_MAX_DETAIL_BYTES) {
-              const lifted = tryLiftErrorInfoBytes(bytes)
-              if (lifted !== undefined) {
-                info = lifted
-                details = rawDetails.filter((_, i) => i !== idx)
-              }
-            }
-          } catch {
-            // Keep invalid Base64 or unrepresentable detail untouched
-          }
-        }
-      }
-    }
-  }
-
-  const rawCauseKind = rawCause !== undefined ? readOwn(rawCause, 'kind') : undefined
-  const rawCauseError = rawCause !== undefined ? readOwn(rawCause, 'error') : undefined
-  const cause =
-    rawCause !== undefined &&
-    rawCauseKind === 'error' &&
-    isPlainRecordObject(rawCauseError) &&
-    Object.keys(rawCause).length === 2
-      ? {
-          kind: 'error' as const,
-          error: upgradeNode(rawCauseError as unknown as GErrorJSON, depth + 1, budget),
-        }
-      : (rawCause as GErrorJSON['cause'])
-  if (rawErrors !== undefined && rawErrors.length > budget.remainingNodes) {
-    throw new RangeError('upgradeJSON exceeds the GError tree node limit')
-  }
-  const errors =
-    rawErrors !== undefined
-      ? rawErrors.map((member) => upgradeNode(member as GErrorJSON, depth + 1, budget))
-      : undefined
-
-  return {
-    version: rawVersion as GErrorJSON['version'],
-    code: rawCode as GErrorJSON['code'],
-    message: rawMessage,
-    ...(info !== undefined ? { info } : {}),
-    details,
-    ...(rawDiagnostics !== undefined
-      ? { diagnostics: rawDiagnostics as GErrorJSON['diagnostics'] }
-      : {}),
-    ...(cause !== undefined ? { cause } : {}),
-    ...(errors !== undefined ? { errors } : {}),
   }
 }
 

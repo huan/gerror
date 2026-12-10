@@ -5,22 +5,27 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { create, fromBinary, fromJson, toBinary, toJson } from '@bufbuild/protobuf'
-import { AnySchema, anyPack } from '@bufbuild/protobuf/wkt'
-import { Code, GError, type GErrorJSON } from 'gerror'
-import { HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
-
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import {
-  createGErrorRegistry,
+  type Any,
+  AnySchema,
+  anyPack,
+  ListValueSchema,
+  StructSchema,
+  ValueSchema,
+} from '@bufbuild/protobuf/wkt'
+import { Code, GError, type GErrorJSON } from 'gerror'
+import { DEFAULT_MAX_ERRORS, HARD_CAP_MAX_BYTES } from 'gerror/limits'
+
+import { ErrorContextSchema, OmittedReason } from './generated/gerror/v1/error_context_pb.ts'
+import {
   DebugInfoSchema,
-  ErrorContextSchema,
   ErrorInfoSchema,
   fromStatus,
   packDetail,
   RetryInfoSchema,
   StatusSchema,
   toStatus,
-  upgradeJSON,
   unpackDetail,
 } from './mod.ts'
 
@@ -159,24 +164,11 @@ describe('gerror-protobuf', () => {
     })
   })
 
-  it('supports registered ProtoJSON round trips with createGErrorRegistry()', () => {
-    const registry = createGErrorRegistry()
-    const err = new GError('json proto', {
-      code: Code.PermissionDenied,
-      cause: { role: 'guest' },
-    })
-    const status = toStatus(err, { diagnostics: 'include', cause: 'include' })
-    const json = toJson(StatusSchema, status, { registry })
-    const parsed = fromJson(StatusSchema, json, { registry })
-    const restored = fromStatus(parsed)
-
-    assert.equal(restored.code, Code.PermissionDenied)
-    assert.equal(restored.message, 'json proto')
-    assert.deepEqual(restored.cause, { role: 'guest' })
-  })
-
   it('rejects duplicate ErrorContext, nonfinite Value numbers, and oversized nested payloads', () => {
-    const ctx = anyPack(ErrorContextSchema, create(ErrorContextSchema, { name: 'A' }))
+    const ctx = anyPack(
+      ErrorContextSchema,
+      create(ErrorContextSchema, { diagnostics: { name: 'A' } }),
+    )
     const dupStatus = create(StatusSchema, {
       code: Code.Internal,
       message: 'dup',
@@ -184,56 +176,23 @@ describe('gerror-protobuf', () => {
     })
     assert.throws(() => fromStatus(dupStatus), TypeError)
 
-    // Reject duplicate gerror.v1.stack-tagged DebugInfo while preserving ordinary untagged DebugInfo
-    const taggedStack = anyPack(
-      DebugInfoSchema,
-      create(DebugInfoSchema, { detail: 'gerror.v1.stack', stackEntries: ['a:1'] }),
-    )
-    assert.throws(
-      () =>
-        fromStatus(
-          create(StatusSchema, {
-            code: Code.Internal,
-            message: 'dup stack',
-            details: [taggedStack, taggedStack],
-          }),
-        ),
-      TypeError,
-    )
-    const appDebug = anyPack(
-      DebugInfoSchema,
-      create(DebugInfoSchema, { detail: 'app-trace', stackEntries: ['b:2'] }),
-    )
-    const multiAppDebug = fromStatus(
-      create(StatusSchema, {
-        code: Code.Internal,
-        message: 'multi app debug',
-        details: [appDebug, appDebug],
-      }),
-    )
-    assert.equal(multiAppDebug.details.length, 2)
-
-    // toStatus() reserves gerror.v1.stack DebugInfo on send (both omit and include modes),
-    // while ordinary untagged DebugInfo round-trips cleanly in both modes
-    const manualTaggedErr = new GError('manual tagged stack', {
-      code: Code.Internal,
-      details: [
-        packDetail(DebugInfoSchema, { detail: 'gerror.v1.stack', stackEntries: ['spoof:1'] }),
-      ],
+    // DebugInfo is an ordinary detail in every form, including the retired 2.x
+    // `gerror.v1.stack` tag: duplicates pass through and toStatus() accepts them
+    const legacyTagged = packDetail(DebugInfoSchema, {
+      detail: 'gerror.v1.stack',
+      stackEntries: ['legacy:1'],
     })
-    assert.throws(() => toStatus(manualTaggedErr), TypeError)
-    assert.throws(() => toStatus(manualTaggedErr, { diagnostics: 'include' }), TypeError)
-
-    const ordinaryDebug = packDetail(DebugInfoSchema, {
-      detail: 'app-trace',
-      stackEntries: ['handler:10'],
-    })
-    const ordinaryErr = new GError('ordinary debug', {
-      code: Code.Internal,
-      details: [ordinaryDebug, ordinaryDebug],
-    })
-    assert.equal(fromStatus(toStatus(ordinaryErr)).details.length, 2)
-    assert.equal(fromStatus(toStatus(ordinaryErr, { diagnostics: 'include' })).details.length, 2)
+    const appDebug = packDetail(DebugInfoSchema, { detail: 'app-trace', stackEntries: ['b:2'] })
+    for (const debug of [legacyTagged, appDebug]) {
+      const err = new GError('debug info', { code: Code.Internal, details: [debug, debug] })
+      const omitted = fromStatus(toStatus(err))
+      assert.deepEqual(omitted.details, [debug, debug])
+      assert.equal(omitted.diagnostics, undefined)
+      // With diagnostics included, the stack comes from ErrorContext, never from a DebugInfo
+      const included = fromStatus(toStatus(err, { diagnostics: 'include' }))
+      assert.deepEqual(included.details, [debug, debug])
+      assert.equal(included.diagnostics?.stack?.startsWith('GError: debug info'), true)
+    }
 
     assert.throws(
       () =>
@@ -260,7 +219,7 @@ describe('gerror-protobuf', () => {
           anyPack(
             ErrorContextSchema,
             create(ErrorContextSchema, {
-              cause: { case: 'errorCause', value: nested },
+              cause: { case: 'error', value: nested },
             }),
           ),
         ],
@@ -410,22 +369,25 @@ describe('gerror-protobuf', () => {
       RangeError,
     )
 
-    // Out-of-int32-range and fractional originalCode do not crash toStatus()
-    const bigOrig = fromStatus(
-      toStatus(
-        GError.fromJSON({
-          version: 1,
-          code: Code.Unknown,
-          message: 'big-orig',
-          details: [],
-          diagnostics: { originalCode: 1e12 },
-        }),
-        { diagnostics: 'include', overflow: 'throw' },
-      ),
-    ).toJSON({ diagnostics: 'include', overflow: 'throw' })
-    assert.equal(bigOrig.diagnostics?.originalCode, '1000000000000')
+    // Every finite JSON number and every string keeps its exact value and type, including 0,
+    // negatives, fractions, values beyond int32, and the empty string
+    for (const originalCode of [0, -2, 1.5, 1e12, 2 ** 40 + 0.5, '', 'ECONNREFUSED']) {
+      const restored = fromStatus(
+        toStatus(
+          GError.fromJSON({
+            version: 1,
+            code: Code.Unknown,
+            message: 'orig',
+            details: [],
+            diagnostics: { originalCode },
+          }),
+          { diagnostics: 'include', overflow: 'throw' },
+        ),
+      ).toJSON({ diagnostics: 'include', overflow: 'throw' })
+      assert.equal(restored.diagnostics?.originalCode, originalCode)
+    }
 
-    // 32 user details + ErrorContext + DebugInfo round-trip cleanly
+    // 32 user details + ErrorContext round-trip cleanly; the stack travels inside ErrorContext
     const thirtyTwoDetails = Array.from({ length: 32 }, (_, i) => ({
       typeUrl: `type.googleapis.com/acme.v1.D${i}`,
       value: 'AQ==',
@@ -441,7 +403,133 @@ describe('gerror-protobuf', () => {
       }),
       { cause: 'include', diagnostics: 'include', overflow: 'throw' },
     )
-    assert.equal(fromStatus(fullDetailsStatus).details.length, 32)
+    assert.equal(fullDetailsStatus.details.length, 33)
+    assert.equal(
+      fullDetailsStatus.details.some((any) => any.typeUrl.endsWith('/google.rpc.DebugInfo')),
+      false,
+    )
+    const fullRestored = fromStatus(fullDetailsStatus)
+    assert.equal(fullRestored.details.length, 32)
+    assert.equal(fullRestored.diagnostics?.stack, 'line1')
+  })
+
+  it('validates ErrorContext: malformed bytes, nonfinite originalCode, and omitted reasons', () => {
+    const contextStatus = (value: Uint8Array) =>
+      create(StatusSchema, {
+        code: Code.Internal,
+        message: 'ctx',
+        details: [
+          create(AnySchema, { typeUrl: 'type.googleapis.com/gerror.v1.ErrorContext', value }),
+        ],
+      })
+
+    // Malformed bytes surface as TypeError (with the parser error as cause), never as a plain
+    // Error or a budget RangeError: truncated length-delimited field, and an unskippable wire type
+    for (const bytes of [Uint8Array.of(0x0a, 0x05, 0x01), Uint8Array.of(0x0c)]) {
+      assert.throws(
+        () => fromStatus(contextStatus(bytes)),
+        (err: unknown) =>
+          err instanceof TypeError &&
+          err.message === 'Malformed gerror.v1.ErrorContext detail' &&
+          err.cause instanceof Error,
+      )
+    }
+
+    // A nonfinite number cannot come from GErrorJSON, so it is rejected on intake
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const ctx = create(ErrorContextSchema, {
+        diagnostics: { originalCode: { case: 'number', value } },
+      })
+      assert.throws(() => fromStatus(contextStatus(toBinary(ErrorContextSchema, ctx))), TypeError)
+    }
+
+    // A present omitted cause with UNSPECIFIED or an unknown reason keeps the fact that a
+    // cause existed; an absent cause stays absent
+    for (const value of [OmittedReason.UNSPECIFIED, 99 as OmittedReason]) {
+      const ctx = create(ErrorContextSchema, { cause: { case: 'omitted', value } })
+      const restored = fromStatus(contextStatus(toBinary(ErrorContextSchema, ctx)))
+      assert.deepEqual(restored.toJSON().cause, { kind: 'omitted', reason: 'unsupported-value' })
+    }
+    const noCause = create(ErrorContextSchema, { diagnostics: { name: 'Only' } })
+    const restoredNoCause = fromStatus(contextStatus(toBinary(ErrorContextSchema, noCause)))
+    assert.equal(restoredNoCause.toJSON().cause, undefined)
+
+    // A non-canonical Status.code takes precedence over diagnostics.original_code
+    const withContextCode = create(ErrorContextSchema, {
+      diagnostics: { originalCode: { case: 'text', value: 'FROM_CONTEXT' } },
+    })
+    const restoredCode = fromStatus(
+      create(StatusSchema, {
+        code: 99,
+        message: 'non-canonical',
+        details: [anyPack(ErrorContextSchema, withContextCode)],
+      }),
+    )
+    assert.equal(restoredCode.code, Code.Unknown)
+    assert.equal(restoredCode.diagnostics?.originalCode, 99)
+  })
+
+  it('rejects crafted wire input at every intake guard and enforces byte budgets', () => {
+    const contextAny = (ctx: Parameters<typeof create<typeof ErrorContextSchema>>[1]) =>
+      anyPack(ErrorContextSchema, create(ErrorContextSchema, ctx))
+    const statusWith = (details: Any[]) =>
+      create(StatusSchema, { code: Code.Internal, message: 'crafted', details })
+    const valueCause = (value: Parameters<typeof create<typeof ValueSchema>>[1]) =>
+      statusWith([contextAny({ cause: { case: 'value', value: create(ValueSchema, value) } })])
+
+    // google.protobuf.Value from the wire: nonfinite numbers, prototype keys, and depth
+    assert.throws(
+      () => fromStatus(valueCause({ kind: { case: 'numberValue', value: Number.NaN } })),
+      TypeError,
+    )
+    const protoKey = create(StructSchema, {
+      fields: { ['__proto__']: create(ValueSchema, { kind: { case: 'boolValue', value: true } }) },
+    })
+    assert.throws(
+      () => fromStatus(valueCause({ kind: { case: 'structValue', value: protoKey } })),
+      TypeError,
+    )
+    let deepValue = create(ValueSchema, { kind: { case: 'nullValue', value: 0 } })
+    for (let i = 0; i < 40; i += 1) {
+      deepValue = create(ValueSchema, {
+        kind: { case: 'listValue', value: create(ListValueSchema, { values: [deepValue] }) },
+      })
+    }
+    assert.throws(
+      () => fromStatus(statusWith([contextAny({ cause: { case: 'value', value: deepValue } })])),
+      RangeError,
+    )
+
+    // Oversized ErrorContext bytes, too many opaque details, and too many aggregate members
+    const hugeContext = create(AnySchema, {
+      typeUrl: 'type.googleapis.com/gerror.v1.ErrorContext',
+      value: new Uint8Array(HARD_CAP_MAX_BYTES + 1),
+    })
+    assert.throws(() => fromStatus(statusWith([hugeContext])), RangeError)
+    const opaque = create(AnySchema, {
+      typeUrl: 'type.googleapis.com/acme.v1.Opaque',
+      value: Uint8Array.of(1),
+    })
+    assert.throws(
+      () => fromStatus(statusWith(Array.from({ length: 34 }, () => opaque))),
+      RangeError,
+    )
+    const member = create(StatusSchema, { code: Code.Unknown, message: 'm' })
+    assert.throws(
+      () =>
+        fromStatus(
+          statusWith([
+            contextAny({ errors: Array.from({ length: DEFAULT_MAX_ERRORS + 1 }, () => member) }),
+          ]),
+        ),
+      RangeError,
+    )
+
+    // Byte budgets on both sides, and option validation
+    const wordy = new GError('x'.repeat(2_000), { code: Code.Internal })
+    assert.throws(() => toStatus(wordy, { maxBytes: 512, overflow: 'throw' }), RangeError)
+    assert.throws(() => fromStatus(toStatus(wordy), { maxBytes: 512 }), RangeError)
+    assert.throws(() => toStatus(wordy, null as never), TypeError)
   })
 
   it('packs and unpacks typed details via packDetail() / unpackDetail() and enforces encode budgets', () => {
@@ -472,21 +560,18 @@ describe('gerror-protobuf', () => {
     )
     assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)
 
-    // Oversized DebugInfo stack rejected by fromStatus()
-    const hugeDebugStatus = create(StatusSchema, {
+    // Oversized diagnostics stack rejected by fromStatus()
+    const hugeStackStatus = create(StatusSchema, {
       code: Code.Internal,
       message: 'huge stack',
       details: [
         anyPack(
-          DebugInfoSchema,
-          create(DebugInfoSchema, {
-            detail: 'gerror.v1.stack',
-            stackEntries: ['s'.repeat(16_385)],
-          }),
+          ErrorContextSchema,
+          create(ErrorContextSchema, { diagnostics: { stack: 's'.repeat(16_385) } }),
         ),
       ],
     })
-    assert.throws(() => fromStatus(hugeDebugStatus), RangeError)
+    assert.throws(() => fromStatus(hugeStackStatus), RangeError)
 
     // Oversized typeUrl / detail bytes / node budget rejected by toStatus()
     assert.throws(
@@ -742,29 +827,14 @@ describe('gerror-protobuf', () => {
       cause: new GError('inner'),
     })
     const status = toStatus(err, { cause: 'include', diagnostics: 'include' })
-    assert.equal(status.details.length, 35)
+    // 32 user details + ErrorInfo (info) + ErrorContext (cause and diagnostics, including stack)
+    assert.equal(status.details.length, 34)
     const restored = fromStatus(status)
     assert.deepEqual(restored.info, info)
     assert.deepEqual(restored.details, err.details)
   })
 
-  it('bounds legacy migration across causes and aggregate siblings', () => {
-    const leaf: GErrorJSON = { version: 1, code: Code.Unknown, message: 'leaf', details: [] }
-    let tree = leaf
-    for (let depth = 0; depth < HARD_CAP_MAX_DEPTH; depth += 1) {
-      tree = { ...leaf, cause: { kind: 'error', error: tree } }
-    }
-    assert.deepEqual(upgradeJSON(tree), tree)
-    assert.throws(() => upgradeJSON({ ...leaf, cause: { kind: 'error', error: tree } }), RangeError)
-
-    const group = { ...leaf, errors: Array<GErrorJSON>(31).fill(leaf) }
-    const groups = Array<GErrorJSON>(HARD_CAP_MAX_NODES / 32 - 1).fill(group)
-    const full = { ...leaf, errors: [...groups, { ...leaf, errors: group.errors.slice(1) }] }
-    assert.deepEqual(upgradeJSON(full), full)
-    assert.throws(() => upgradeJSON({ ...full, errors: [...groups, group] }), RangeError)
-  })
-
-  it('round-trips err.info, preserves 2+ legacy ErrorInfo details, and supports upgradeJSON()', () => {
+  it('round-trips err.info and preserves 2+ legacy ErrorInfo details', () => {
     const withInfo = new GError('rate limited', {
       code: Code.ResourceExhausted,
       info: {
@@ -799,41 +869,6 @@ describe('gerror-protobuf', () => {
     assert.equal(restoredMulti.details.length, 2)
     assert.equal(unpackDetail(restoredMulti.details[0]!, ErrorInfoSchema)?.reason, 'REASON_ONE')
 
-    // upgradeJSON() lifts lone ErrorInfo recursively and leaves 2+ untouched
-    const legacySnapshot: GErrorJSON = {
-      version: 1,
-      code: Code.FailedPrecondition,
-      message: 'outer',
-      details: [firstLegacy],
-      cause: {
-        kind: 'error',
-        error: {
-          version: 1,
-          code: Code.InvalidArgument,
-          message: 'inner-two',
-          details: [firstLegacy, secondLegacy],
-        },
-      },
-      errors: [
-        {
-          version: 1,
-          code: Code.NotFound,
-          message: 'member-one',
-          details: [secondLegacy],
-        },
-      ],
-    }
-    const upgraded = upgradeJSON(legacySnapshot)
-    assert.deepEqual(upgraded.info, { domain: 'wechaty.dev', reason: 'REASON_ONE' })
-    assert.equal(upgraded.details.length, 0)
-    assert.equal(upgraded.cause?.kind === 'error' ? upgraded.cause.error.info : 'wrong', undefined)
-    assert.equal(upgraded.cause?.kind === 'error' ? upgraded.cause.error.details.length : -1, 2)
-    assert.deepEqual(upgraded.errors?.[0]?.info, {
-      domain: 'wechaty.dev',
-      reason: 'REASON_TWO',
-    })
-    assert.equal(upgraded.errors?.[0]?.details.length, 0)
-
     // 17-entry metadata identity round-trips cleanly through Status under default bounds
     const seventeenMeta: Record<string, string> = {}
     for (let i = 0; i < 17; i += 1) {
@@ -846,7 +881,7 @@ describe('gerror-protobuf', () => {
     const seventeenRestored = fromStatus(toStatus(seventeenErr))
     assert.deepEqual(seventeenRestored.info, seventeenErr.info)
 
-    // Unrepresentable legacy ErrorInfo details stay opaque in details[] across fromStatus/toStatus and upgradeJSON
+    // Unrepresentable legacy ErrorInfo details stay opaque in details[] across fromStatus/toStatus
     const thirtyThreeMeta: Record<string, string> = {}
     for (let i = 0; i < 33; i += 1) {
       thirtyThreeMeta[`k${i}`] = 'v'
@@ -918,24 +953,6 @@ describe('gerror-protobuf', () => {
     )
     assert.equal(decodedEmptyReason.info, undefined)
     assert.equal(decodedEmptyReason.details.length, 1)
-
-    // upgradeJSON() leaves all 4 unrepresentable legacy details untouched
-    for (const opaqueDetail of [
-      decodedOverEntries.details[0]!,
-      decodedUnknownField.details[0]!,
-      decodedTruncated.details[0]!,
-      decodedEmptyReason.details[0]!,
-    ]) {
-      const snap: GErrorJSON = {
-        version: 1,
-        code: Code.FailedPrecondition,
-        message: 'unupgradable',
-        details: [opaqueDetail],
-      }
-      const res = upgradeJSON(snap)
-      assert.equal(res.info, undefined)
-      assert.deepEqual(res.details, [opaqueDetail])
-    }
 
     // Relay detailPolicy on lifted ErrorInfo: deny, replace, and throw
     const legacyRelayStatus = create(StatusSchema, {
@@ -1117,41 +1134,6 @@ describe('gerror-protobuf', () => {
     assert.equal(customPlusCanonical.info, undefined)
     assert.equal(customPlusCanonical.details.length, 2)
 
-    const customSnap: GErrorJSON = {
-      version: 1,
-      code: Code.FailedPrecondition,
-      message: 'custom-snap',
-      details: decodedCustomPrefix.details,
-    }
-    assert.equal(upgradeJSON(customSnap).info, undefined)
-    assert.deepEqual(upgradeJSON(customSnap).details, decodedCustomPrefix.details)
-
-    // upgradeJSON() returns malformed nodes unchanged so fromJSON(upgradeJSON(bad)) throws same TypeError
-    const malformedInputs: readonly unknown[] = [
-      null,
-      'not-an-object',
-      { version: 1, code: 2, message: 'x', details: 'not-array' },
-      { version: 1, code: 2, message: 'x', details: [], errors: 'not-array' },
-      { version: 1, code: 2, message: 'x', details: [], cause: { kind: 'error', error: 123 } },
-    ]
-    for (const bad of malformedInputs) {
-      let directErr: unknown
-      try {
-        GError.fromJSON(bad)
-      } catch (e) {
-        directErr = e
-      }
-      assert.ok(directErr instanceof Error)
-      assert.throws(
-        () => GError.fromJSON(upgradeJSON(bad as GErrorJSON)),
-        (err: unknown) => {
-          assert.equal((err as Error).constructor, (directErr as Error).constructor)
-          assert.equal((err as Error).message, (directErr as Error).message)
-          return true
-        },
-      )
-    }
-
     // Legacy Status -> fromStatus -> toJSON({ detailPolicy: deny }) redacts at every depth including degrade
     const legacyTreeStatus = toStatus(
       new GError('root', {
@@ -1326,127 +1308,5 @@ describe('gerror-protobuf', () => {
     assert.equal(unpackedMax.domain, 'quota.wechaty.dev')
     assert.equal(Object.keys(unpackedMax.metadata).length, 32)
     assert.deepEqual(unpackedMax.metadata, thirtyTwoEntries)
-  })
-
-  it('hardens upgradeJSON() against prototype pollution, malformed details/sparse arrays, and extra cause-wrapper keys', () => {
-    const validDetail = packDetail(
-      ErrorInfoSchema,
-      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'LEGACY_ERR' }),
-    )
-
-    // 1. Polluted Object.prototype properties are ignored by own-property reads
-    const proto = Object.prototype as Record<string, unknown>
-    proto['version'] = 1
-    proto['info'] = { domain: 'evil.example', reason: 'POLLUTED' }
-    let upgradedMissingVersion: GErrorJSON
-    let upgradedMissingInfo: GErrorJSON
-    try {
-      const missingVersion = { code: Code.Internal, message: 'x', details: [] }
-      upgradedMissingVersion = upgradeJSON(missingVersion as unknown as GErrorJSON)
-      assert.equal(Object.hasOwn(upgradedMissingVersion, 'version'), false)
-      assert.equal(Object.hasOwn(upgradedMissingVersion, 'info'), false)
-
-      const missingInfo = { version: 1, code: Code.Internal, message: 'x', details: [] }
-      upgradedMissingInfo = upgradeJSON(missingInfo as unknown as GErrorJSON)
-      assert.equal(Object.hasOwn(upgradedMissingInfo, 'info'), false)
-    } finally {
-      delete proto['version']
-      delete proto['info']
-    }
-    assert.throws(() => GError.fromJSON(upgradedMissingVersion), TypeError)
-    assert.equal(GError.fromJSON(upgradedMissingInfo).info, undefined)
-
-    // 2. Detail with extra keys is not lifted away before fromJSON() validates it
-    const extraDetailSnap = {
-      version: 1,
-      code: Code.Internal,
-      message: 'extra-detail-key',
-      details: [{ ...validDetail, extra: true }],
-    }
-    const upgradedExtraDetail = upgradeJSON(extraDetailSnap as unknown as GErrorJSON)
-    assert.equal(upgradedExtraDetail.info, undefined)
-    assert.equal(upgradedExtraDetail.details.length, 1)
-    assert.throws(() => GError.fromJSON(upgradedExtraDetail), TypeError)
-
-    // 3. Sparse details array is not compacted by filter()
-    // biome-ignore lint/suspicious/noSparseArray: intentionally testing sparse array hardening
-    const sparseDetails = [, validDetail]
-    const sparseSnap = {
-      version: 1,
-      code: Code.Internal,
-      message: 'sparse-details',
-      details: sparseDetails,
-    }
-    const upgradedSparse = upgradeJSON(sparseSnap as unknown as GErrorJSON)
-    assert.equal(upgradedSparse.info, undefined)
-    assert.equal(upgradedSparse.details.length, 2)
-    assert.equal(Object.hasOwn(upgradedSparse.details, 0), false)
-    assert.throws(() => GError.fromJSON(upgradedSparse), TypeError)
-
-    // 4. Malformed cause wrapper with extra keys is preserved unchanged for fromJSON() to reject
-    const extraCauseSnap = {
-      version: 1,
-      code: Code.Internal,
-      message: 'extra-cause-key',
-      details: [],
-      cause: {
-        kind: 'error',
-        error: { version: 1, code: Code.InvalidArgument, message: 'inner', details: [] },
-        extra: true,
-      },
-    }
-    const upgradedExtraCause = upgradeJSON(extraCauseSnap as unknown as GErrorJSON)
-    assert.throws(() => GError.fromJSON(upgradedExtraCause), TypeError)
-  })
-
-  it('rejects 33-entry stored JSON rows in upgradeJSON() while lifting valid 32-entry legacy rows', () => {
-    const legacyDetail = packDetail(
-      ErrorInfoSchema,
-      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'LEGACY_32' }),
-    )
-    const makeOrdinary = (count: number) =>
-      Array.from({ length: count }, (_, i) => ({
-        typeUrl: `type.googleapis.com/acme.v1.D${i}`,
-        value: 'AQ==',
-      }))
-
-    // 32 ordinary + 1 canonical ErrorInfo = 33 stored details -> malformed, must not lift
-    const row33: GErrorJSON = {
-      version: 1,
-      code: Code.InvalidArgument,
-      message: 'stored-33',
-      details: [...makeOrdinary(32), legacyDetail],
-    }
-    let directErr: unknown
-    try {
-      GError.fromJSON(row33)
-    } catch (e) {
-      directErr = e
-    }
-    assert.ok(directErr instanceof RangeError)
-    const upgraded33 = upgradeJSON(row33)
-    assert.equal(upgraded33, row33)
-    assert.throws(
-      () => GError.fromJSON(upgraded33),
-      (err: unknown) => {
-        assert.ok(err instanceof RangeError)
-        assert.equal(err.message, (directErr as RangeError).message)
-        return true
-      },
-    )
-
-    // 31 ordinary + 1 canonical ErrorInfo = 32 stored details -> valid legacy row, must lift
-    const row32: GErrorJSON = {
-      version: 1,
-      code: Code.InvalidArgument,
-      message: 'stored-32',
-      details: [...makeOrdinary(31), legacyDetail],
-    }
-    const upgraded32 = upgradeJSON(row32)
-    assert.deepEqual(upgraded32.info, { domain: 'wechaty.dev', reason: 'LEGACY_32' })
-    assert.equal(upgraded32.details.length, 31)
-    const restored32 = GError.fromJSON(upgraded32)
-    assert.deepEqual(restored32.info, { domain: 'wechaty.dev', reason: 'LEGACY_32' })
-    assert.equal(restored32.details.length, 31)
   })
 })

@@ -65,6 +65,13 @@ jobs:
       - name: Build & Lint
         run: npm run build && npm run lint
 
+      - name: Buf Lint & Breaking Check
+        run: |
+          cd packages/gerror-protobuf
+          npx --no-install buf lint
+          git fetch --no-tags --depth=1 origin main
+          npx --no-install buf breaking --against "../../.git#ref=FETCH_HEAD,subdir=packages/gerror-protobuf"
+
       - name: Node.js Coverage
         run: npm run coverage:node
 
@@ -207,3 +214,32 @@ jobs:
             echo "Publishing $tarball with tag $tag..."
             npm publish "$tarball" --access public --tag "$tag"
           done
+
+  buf-push:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    name: Push Protobuf to BSR
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Push module to BSR (buf.build/wechaty/gerror)
+        env:
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+        run: |
+          if [[ -z "${BUF_TOKEN:-}" ]]; then
+            echo "::error::BUF_TOKEN secret is not configured"
+            exit 1
+          fi
+          version="$(node -p "require('./packages/gerror-protobuf/package.json').version")"
+          cd packages/gerror-protobuf
+          npx --no-install buf push --label "v${version}"

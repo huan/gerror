@@ -46,6 +46,8 @@ The entire `gerror` core runtime API consists of **6 pieces** (`import { Code, G
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
 
+Use `GError.hasCode(err, Code.Unimplemented)` to check whether a provider reported an unsupported operation. Use `GError.isGError(err)` when you need to narrow a value to this package’s own `GError` type.
+
 **Save vs. Send:** Persist or replay locally with `err.toJSON()` / `GError.fromJSON()` (keeps `cause` by default; pass `{ overflow: 'throw' }` for durable writes), or send across RPC boundaries with `toStatus()` / `fromStatus()` (`gerror-protobuf`) and `toConnectError()` / `fromConnectError()` (`gerror-connect`). Both paths omit `diagnostics` by default, and RPC adapters redact `cause` on send. Only `cause` receives an `omitted` marker (see [Architecture](docs/architecture.md) for degradation details).
 
 ## Drop-In Native ECMAScript `Error`

@@ -33,8 +33,6 @@ describe('GError', () => {
     const inputs = [
       new ProviderError('unsupported', { code: Code.Unimplemented }),
       new DOMException('index', 'IndexSizeError'),
-      new DOMException('stopped', 'AbortError'),
-      new DOMException('late', 'TimeoutError'),
       new Error('failure'),
       new AggregateError([new GError('', { code: Code.Unimplemented })]),
       { code: Code.Cancelled },
@@ -57,6 +55,11 @@ describe('GError', () => {
         assert.equal(GError.hasCode(value, code), normalized === code)
       }
     }
+    assert.equal(GError.hasCode(new DOMException('stopped', 'AbortError'), Code.Cancelled), true)
+    assert.equal(
+      GError.hasCode(new DOMException('late', 'TimeoutError'), Code.DeadlineExceeded),
+      true,
+    )
     assert.equal(GError.hasCode(new DOMException('index', 'IndexSizeError'), Code.Cancelled), false)
   })
 

@@ -23,6 +23,8 @@ npm install gerror
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
 
+Use `GError.hasCode(err, Code.Unimplemented)` to check whether a provider reported an unsupported operation. Use `GError.isGError(err)` when you need to narrow a value to this package’s own `GError` type.
+
 ## Drop-In Native ECMAScript `Error`
 
 `GError` is a direct subclass of standard ECMAScript `Error` (`class GError extends Error`). Any library, framework, logger, or test runner that expects a standard `Error` works with `GError` out of the box—you can adopt `GError` gradually without rewriting existing `catch` blocks:

@@ -65,6 +65,21 @@ jobs:
       - name: Build & Lint
         run: npm run build && npm run lint
 
+      - name: Buf Lint & Breaking Check
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" && -n "$BEFORE_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+            base_sha="$BEFORE_SHA"
+          else
+            git fetch --no-tags --depth=1 origin main
+            base_sha="$(git rev-parse FETCH_HEAD)"
+          fi
+          cd packages/gerror-protobuf
+          npx --no-install buf lint
+          npx --no-install buf breaking --against "../../.git#ref=${base_sha},subdir=packages/gerror-protobuf"
+
       - name: Node.js Coverage
         run: npm run coverage:node
 
@@ -207,3 +222,43 @@ jobs:
             echo "Publishing $tarball with tag $tag..."
             npm publish "$tarball" --access public --tag "$tag"
           done
+
+  buf-push:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    name: Push Protobuf to BSR
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Push module to BSR (buf.build/wechaty/gerror)
+        env:
+          BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
+        run: |
+          if [[ -z "${BUF_TOKEN:-}" ]]; then
+            echo "::error::BUF_TOKEN secret is not configured"
+            exit 1
+          fi
+          version="$(node -p "require('./packages/gerror-protobuf/package.json').version")"
+          cd packages/gerror-protobuf
+          set +e
+          label_err="$(npx --no-install buf registry module label info "buf.build/wechaty/gerror:v${version}" --format json 2>&1)"
+          label_status=$?
+          set -e
+          if [[ $label_status -eq 0 ]]; then
+            npx --no-install buf push --label main
+          elif [[ "$label_err" == *"does not exist"* ]]; then
+            npx --no-install buf push --label main --label "v${version}"
+          else
+            echo "::error::Failed to query BSR label v${version}: ${label_err}"
+            exit 1
+          fi

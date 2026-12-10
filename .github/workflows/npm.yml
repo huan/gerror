@@ -242,4 +242,4 @@ jobs:
           fi
           version="$(node -p "require('./packages/gerror-protobuf/package.json').version")"
           cd packages/gerror-protobuf
-          npx --no-install buf push --label "v${version}"
+          npx --no-install buf push --label main --label "v${version}"

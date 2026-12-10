@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [2.5.0] - 2026-12-10
 
 ### Added
 - `GError.hasCode(value, code)` matches a normalized failure code across package copies and realms. It returns a boolean without narrowing the input type. An invalid or missing code throws `TypeError`.

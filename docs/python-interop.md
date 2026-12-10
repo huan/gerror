@@ -22,7 +22,7 @@ Use `GErrorJSON` v1 for HTTP/JSON APIs, logs, queues, and database persistence:
 
 Use `google.rpc.Status` for gRPC / ConnectRPC wire transport:
 
-- **Proto source:** Shipped in `gerror-protobuf/proto/gerror/v1/error_context.proto` (BSR module `buf.build/wechaty/gerror`, published from `main`; until the initial BSR push completes, use the `gerror-protobuf` npm tarball).
+- **Proto source:** Shipped in `gerror-protobuf/proto/gerror/v1/error_context.proto` and published to the BSR module `buf.build/wechaty/gerror` from `main`. Each release is labelled `v<version>` (e.g. `buf.build/wechaty/gerror:v2.5.0`).
 - **Wire mapping:**
   - `Status.code` = `1..16` (`0` is rejected; unknown nonzero codes decode as `Code.Unknown` with `diagnostics.originalCode`).
   - `Status.message` = `GError.message`.

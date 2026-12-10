@@ -5,8 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [2.4.0] - 2026-12-10
 
 ### Removed
-- **`ErrorInfo` type alias from `gerror`:** Replaced by `GErrorInfo` (avoids colliding with `gerror-protobuf`'s generated `ErrorInfo` protobuf message).
-- **`errorInfo()` helper from `gerror-protobuf`:** Read `err.info` directly, or call `upgradeJSON()` for legacy `GErrorJSON` (and `unpackDetail(detail, ErrorInfoSchema)` if inspecting 2+ `ErrorInfo` entries in `details[]`).
+- **Breaking: `ErrorInfo` type alias from `gerror`:** Overrides the 2.3.0 note that `ErrorInfo` *"remains an alias of the same type until 3.0"*. Migration: replace `import type { ErrorInfo } from 'gerror'` with `import type { GErrorInfo } from 'gerror'`.
+- **Breaking: `errorInfo()` helper from `gerror-protobuf`:** Migration: read `err.info` directly for `domain`/`reason`, pass `create(ErrorInfoSchema, err.info)` when a protobuf `ErrorInfo` message is needed (e.g., `toBinary(ErrorInfoSchema, ...)`), or scan `details` with `unpackDetail(d, ErrorInfoSchema)` for legacy/duplicate `ErrorInfo` details (and call `upgradeJSON()` for legacy `GErrorJSON`).
 
 ### Changed
 - **Lockstep peers `^2.4.0`:** `gerror-protobuf` and `gerror-connect` require `gerror` (and `gerror-protobuf`) `^2.4.0` in lockstep.

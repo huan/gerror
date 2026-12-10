@@ -111,12 +111,15 @@ assert.equal(fromConnect.code, Code.NotFound)
 assert.equal(fromConnect.message, 'packed test')
 assert.deepEqual(fromConnect.cause, { id: 42 })
 assert.deepEqual(fromConnect.info, info)
+assert.equal('errorInfo' in (await import('gerror-protobuf')), false)
 console.log(`pack-testing passed on Node ${process.version}`)
 EOF
 
 # Type-level contract of the shipped declarations: compiled, never run.
 cat > types-check.ts <<'TS'
 import { Code, GError, type GErrorInfo } from 'gerror'
+// @ts-expect-error removed in 2.4.0
+import type { ErrorInfo as Removed } from 'gerror'
 import type { ErrorInfo } from 'gerror-protobuf'
 
 const err = new GError('typed', { code: Code.NotFound, info: { domain: 'd', reason: 'R' } })
@@ -127,7 +130,7 @@ const info: GErrorInfo | undefined = err.info
 // plain identity data is not one.
 // @ts-expect-error GErrorInfo has no protobuf `$typeName`
 const message: ErrorInfo = { domain: 'd', reason: 'R', metadata: {} } as GErrorInfo
-export { info, message }
+export { info, message, type Removed }
 TS
 cat > tsconfig.json <<'JSON'
 {

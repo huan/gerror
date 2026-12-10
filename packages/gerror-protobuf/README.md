@@ -10,7 +10,7 @@ npm install gerror gerror-protobuf @bufbuild/protobuf
 
 ## Public API Overview
 
-`gerror-protobuf` exposes **5 functions** plus generated Protobuf-ES v2 schemas and types:
+`gerror-protobuf` exposes the following functions plus generated Protobuf-ES v2 schemas and types:
 
 | API | Role | Notes |
 |---|---|---|
@@ -20,6 +20,8 @@ npm install gerror gerror-protobuf @bufbuild/protobuf
 | `unpackDetail(detail, schema)` | Unpack a single `ErrorDetail` -> typed message | Returns `undefined` when `typeUrl` doesn't match `schema.typeName` |
 | `upgradeJSON(json)` | Upgrade legacy `GErrorJSON` snapshots | Lifts a lone `google.rpc.ErrorInfo` detail into `json.info` (leaves 2+ in `details`) |
 | `createGErrorRegistry(...extraFiles)` | Create a Protobuf-ES v2 `Registry` | Preloaded with `gerror.v1.ErrorContext` + 10 standard `google.rpc.*` detail schemas |
+
+**Migrating from `errorInfo()` (removed in 2.4.0):** Read `err.info` directly for `domain`/`reason`. If you need a generated protobuf `ErrorInfo` message (e.g., for `toBinary(ErrorInfoSchema, ...)`), construct `create(ErrorInfoSchema, err.info)` when `err.info !== undefined`; if `err.info` is absent (e.g., a legacy `GError` constructed with a packed `ErrorInfo` detail or 2+ duplicates), scan `err.details` with `unpackDetail(detail, ErrorInfoSchema)`.
 
 **Foreign copies:** A `GError` from another installed `gerror` copy is not `GError.isGError()`, so it fails closed like any non-`GError`. `toStatus(GError.from(error))` bridges such copies and keeps their `code` and `info`, but `GError.from()` also turns a plain `Error` into `Code.Unknown` with its message, which then goes on the wire: use it only where sending those messages is acceptable.
 

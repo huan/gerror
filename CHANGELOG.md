@@ -17,7 +17,7 @@ All notable changes to this project will be documented in this file.
   - `toJSON({ detailPolicy })` and `toStatus(..., { detailPolicy })` apply `detailPolicy` to `err.info` once per node before `maxBytes` sizing and `overflow: 'degrade'`: returning `undefined` omits `info`, returning the detail unchanged keeps `info`, and returning any other detail omits `info` and emits that replacement in `details[]`.
   - `GError.fromJSON()` now ignores inherited (prototype) properties, reading own properties only.
   - `upgradeJSON(json)` accepts an object only (not a JSON string), lifts only canonical `type.googleapis.com/google.rpc.ErrorInfo`, drops unknown root keys, and leaves malformed nodes (`>32` details, sparse arrays, extra wrapper/detail keys) unchanged so `fromJSON(upgradeJSON(bad))` matches `fromJSON(bad)`.
-  - **Upgrade note:** Upgrade `gerror`, `gerror-protobuf`, and `gerror-connect` together (`^2.2.0` lockstep `peerDependencies`; mixed `2.1`/`2.2` installs fail peer resolution).
+  - **Upgrade note:** Upgrade `gerror`, `gerror-protobuf`, and `gerror-connect` together (`^2.2.0` lockstep `peerDependencies`; mixed `2.1`/`2.2` installs fail peer resolution). Upgrade receiving services first, because a `2.1.0` JSON reader silently ignores `info`.
 
 ## [2.1.0] - 2026-12-09
 

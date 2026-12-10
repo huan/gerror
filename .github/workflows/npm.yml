@@ -66,10 +66,12 @@ jobs:
         run: npm run build && npm run lint
 
       - name: Buf Lint & Breaking Check
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" && "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]]; then
-            git fetch --no-tags --depth=1 origin "${{ github.event.before }}"
-            base_sha="${{ github.event.before }}"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" && -n "$BEFORE_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+            base_sha="$BEFORE_SHA"
           else
             git fetch --no-tags --depth=1 origin main
             base_sha="$(git rev-parse FETCH_HEAD)"
@@ -248,8 +250,15 @@ jobs:
           fi
           version="$(node -p "require('./packages/gerror-protobuf/package.json').version")"
           cd packages/gerror-protobuf
-          if npx --no-install buf export "buf.build/wechaty/gerror:v${version}" --output /tmp/bsr-check >/dev/null 2>&1; then
+          set +e
+          label_err="$(npx --no-install buf registry module label info "buf.build/wechaty/gerror:v${version}" --format json 2>&1)"
+          label_status=$?
+          set -e
+          if [[ $label_status -eq 0 ]]; then
             npx --no-install buf push --label main
-          else
+          elif [[ "$label_err" == *"does not exist"* ]]; then
             npx --no-install buf push --label main --label "v${version}"
+          else
+            echo "::error::Failed to query BSR label v${version}: ${label_err}"
+            exit 1
           fi

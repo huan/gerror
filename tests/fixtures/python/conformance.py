@@ -68,9 +68,11 @@ def emit_status(path: Path, error_context_pb2) -> None:
 
     cause_status = status_pb2.Status(code=14, message="gateway offline")
     ctx = error_context_pb2.ErrorContext(
-        name="PuppetError",
-        original_error_code="E_PY_NOT_READY",
-        error_cause=cause_status,
+        diagnostics=error_context_pb2.Diagnostics(
+            name="PuppetError",
+            text="E_PY_NOT_READY",
+        ),
+        error=cause_status,
     )
     ctx_any = any_pb2.Any()
     ctx_any.Pack(ctx)
@@ -109,10 +111,12 @@ def verify_status(path: Path, error_context_pb2) -> None:
         raise ValueError(f"Unexpected ErrorInfo.metadata: {dict(found_info.metadata)!r}")
     if found_retry is None or found_retry.retry_delay.seconds != 7:
         raise ValueError(f"Unexpected RetryInfo: {found_retry!r}")
-    if found_ctx is None or found_ctx.WhichOneof("cause") != "error_cause":
-        raise ValueError(f"Missing ErrorContext.error_cause: {found_ctx!r}")
-    if found_ctx.error_cause.code != 14 or found_ctx.error_cause.message != "upstream closed":
-        raise ValueError(f"Unexpected ErrorContext.error_cause: {found_ctx.error_cause!r}")
+    if found_ctx is None or found_ctx.WhichOneof("cause") != "error":
+        raise ValueError(f"Missing ErrorContext.error: {found_ctx!r}")
+    if found_ctx.error.code != 14 or found_ctx.error.message != "upstream closed":
+        raise ValueError(f"Unexpected ErrorContext.error: {found_ctx.error!r}")
+    if found_ctx.HasField("diagnostics"):
+        raise ValueError(f"ErrorContext.diagnostics must be omitted by default: {found_ctx.diagnostics!r}")
 
 
 def emit_json(path: Path) -> None:

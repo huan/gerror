@@ -2,9 +2,8 @@
  * Bidirectional `GError` / `GErrorJSON` <-> `google.rpc.Status` conversions.
  *
  * Owns `toStatus`, `fromStatus`, and internal `jsonToStatus` / `statusToJSON` using
- * generated Protobuf-ES v2 schemas (`google.rpc.Status`, `gerror.v1.ErrorContext`,
- * `google.rpc.DebugInfo`) while preserving unknown `Any` detail bytes and
- * third-party `DebugInfo` entries.
+ * generated Protobuf-ES v2 schemas (`google.rpc.Status`, `google.rpc.ErrorInfo`,
+ * `gerror.v1.ErrorContext`) while preserving opaque `Any` detail bytes.
  */
 
 import { create } from '@bufbuild/protobuf'
@@ -38,28 +37,25 @@ import {
 import {
   anyToDetail,
   base64ToBytes,
-  DEBUG_INFO_TYPE_URL,
   detailToAny,
   ERROR_CONTEXT_TYPE_URL,
   ERROR_INFO_TYPE_URL,
-  GERROR_STACK_DETAIL_TAG,
   isErrorInfoTypeUrl,
   jsonToProtoValue,
   protoValueToJson,
   tryLiftErrorInfoBytes,
 } from './details.ts'
 import {
+  type Diagnostics,
+  DiagnosticsSchema,
   type ErrorContext,
   ErrorContextSchema,
-  OmittedCause_Reason,
-  OmittedCauseSchema,
+  OmittedReason,
 } from './generated/gerror/v1/error_context_pb.ts'
-import { DebugInfoSchema, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
+import { ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 import { type Status, StatusSchema } from './generated/google/rpc/status_pb.ts'
 
 const MAX_CONTEXT_WIRE_BYTES = HARD_CAP_MAX_BYTES
-const MAX_INT32 = 2_147_483_647
-const MIN_INT32 = -2_147_483_648
 const textEncoder = new TextEncoder()
 
 interface StatusBudget {
@@ -110,29 +106,25 @@ function utf8Bytes(value: string): number {
   return textEncoder.encode(value).byteLength
 }
 
-function isInt32(value: number): boolean {
-  return Number.isInteger(value) && value >= MIN_INT32 && value <= MAX_INT32
-}
-
 const REASON_TO_PROTO: Record<
   Extract<ErrorCause, { readonly kind: 'omitted' }>['reason'],
-  OmittedCause_Reason
+  OmittedReason
 > = {
-  cycle: OmittedCause_Reason.CYCLE,
-  'depth-limit': OmittedCause_Reason.DEPTH_LIMIT,
-  'size-limit': OmittedCause_Reason.SIZE_LIMIT,
-  'unsupported-value': OmittedCause_Reason.UNSUPPORTED_VALUE,
-  redacted: OmittedCause_Reason.REDACTED,
+  cycle: OmittedReason.CYCLE,
+  'depth-limit': OmittedReason.DEPTH_LIMIT,
+  'size-limit': OmittedReason.SIZE_LIMIT,
+  'unsupported-value': OmittedReason.UNSUPPORTED_VALUE,
+  redacted: OmittedReason.REDACTED,
 }
 
 const PROTO_TO_REASON: Partial<
-  Record<OmittedCause_Reason, Extract<ErrorCause, { readonly kind: 'omitted' }>['reason']>
+  Record<OmittedReason, Extract<ErrorCause, { readonly kind: 'omitted' }>['reason']>
 > = {
-  [OmittedCause_Reason.CYCLE]: 'cycle',
-  [OmittedCause_Reason.DEPTH_LIMIT]: 'depth-limit',
-  [OmittedCause_Reason.SIZE_LIMIT]: 'size-limit',
-  [OmittedCause_Reason.UNSUPPORTED_VALUE]: 'unsupported-value',
-  [OmittedCause_Reason.REDACTED]: 'redacted',
+  [OmittedReason.CYCLE]: 'cycle',
+  [OmittedReason.DEPTH_LIMIT]: 'depth-limit',
+  [OmittedReason.SIZE_LIMIT]: 'size-limit',
+  [OmittedReason.UNSUPPORTED_VALUE]: 'unsupported-value',
+  [OmittedReason.REDACTED]: 'redacted',
 }
 
 function isCanonicalCode(value: number): value is Code {
@@ -143,14 +135,50 @@ function detailToValidatedAny(detail: ErrorDetail): ReturnType<typeof detailToAn
   if (detail.typeUrl === ERROR_CONTEXT_TYPE_URL) {
     throw new TypeError('GErrorJSON.details must not manually include gerror.v1.ErrorContext')
   }
-  const any = detailToAny(detail)
-  if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
-    const unpacked = anyUnpack(any, DebugInfoSchema)
-    if (unpacked?.detail === GERROR_STACK_DETAIL_TAG) {
-      throw new TypeError('GErrorJSON.details must not manually include gerror.v1.stack DebugInfo')
-    }
+  return detailToAny(detail)
+}
+
+function encodeDiagnostics(diagnostics: ErrorDiagnostics): Diagnostics | undefined {
+  if (
+    diagnostics.name === undefined &&
+    diagnostics.stack === undefined &&
+    diagnostics.originalCode === undefined
+  ) {
+    return undefined
   }
-  return any
+  const encoded = create(DiagnosticsSchema)
+  if (diagnostics.name !== undefined) {
+    encoded.name = diagnostics.name
+  }
+  if (diagnostics.stack !== undefined) {
+    encoded.stack = diagnostics.stack
+  }
+  if (typeof diagnostics.originalCode === 'number') {
+    encoded.originalCode = { case: 'number', value: diagnostics.originalCode }
+  } else if (typeof diagnostics.originalCode === 'string') {
+    encoded.originalCode = { case: 'text', value: diagnostics.originalCode }
+  }
+  return encoded
+}
+
+function decodeDiagnostics(diagnostics: Diagnostics): ErrorDiagnostics {
+  if (diagnostics.stack !== undefined && utf8Bytes(diagnostics.stack) > MAX_STACK_BYTES) {
+    throw new RangeError(`ErrorContext.diagnostics.stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`)
+  }
+  let originalCode: string | number | undefined
+  if (diagnostics.originalCode.case === 'number') {
+    if (!Number.isFinite(diagnostics.originalCode.value)) {
+      throw new TypeError('ErrorContext.diagnostics.original_code.number must be finite')
+    }
+    originalCode = diagnostics.originalCode.value
+  } else if (diagnostics.originalCode.case === 'text') {
+    originalCode = diagnostics.originalCode.value
+  }
+  return {
+    ...(diagnostics.name !== undefined ? { name: diagnostics.name } : {}),
+    ...(diagnostics.stack !== undefined ? { stack: diagnostics.stack } : {}),
+    ...(originalCode !== undefined ? { originalCode } : {}),
+  }
 }
 
 function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget): Status {
@@ -172,31 +200,13 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
     details.push(anyPack(ErrorInfoSchema, errorInfoMsg))
   }
 
-  if (data.diagnostics?.stack !== undefined) {
-    const debugInfo = create(DebugInfoSchema, {
-      detail: GERROR_STACK_DETAIL_TAG,
-      stackEntries: data.diagnostics.stack.split('\n'),
-    })
-    details.push(anyPack(DebugInfoSchema, debugInfo))
-  }
-
   const ctx = create(ErrorContextSchema)
   let hasContext = false
 
-  if (data.diagnostics?.name !== undefined) {
-    ctx.name = data.diagnostics.name
-    hasContext = true
-  }
-
-  if (data.diagnostics?.originalCode !== undefined) {
-    if (
-      typeof data.diagnostics.originalCode === 'number' &&
-      isInt32(data.diagnostics.originalCode)
-    ) {
-      ctx.originalRpcCode = data.diagnostics.originalCode
-    } else {
-      ctx.originalErrorCode = String(data.diagnostics.originalCode)
-    }
+  const diagnostics =
+    data.diagnostics !== undefined ? encodeDiagnostics(data.diagnostics) : undefined
+  if (diagnostics !== undefined) {
+    ctx.diagnostics = diagnostics
     hasContext = true
   }
 
@@ -204,21 +214,16 @@ function encodeStatusNode(data: GErrorJSON, depth: number, budget: StatusBudget)
     hasContext = true
     if (data.cause.kind === 'error') {
       ctx.cause = {
-        case: 'errorCause',
+        case: 'error',
         value: encodeStatusNode(data.cause.error, depth + 1, budget),
       }
     } else if (data.cause.kind === 'value') {
       ctx.cause = {
-        case: 'valueCause',
+        case: 'value',
         value: jsonToProtoValue(data.cause.value, depth + 1, budget, budget.maxDepth),
       }
     } else {
-      ctx.cause = {
-        case: 'omittedCause',
-        value: create(OmittedCauseSchema, {
-          reason: REASON_TO_PROTO[data.cause.reason],
-        }),
-      }
+      ctx.cause = { case: 'omitted', value: REASON_TO_PROTO[data.cause.reason] }
     }
   }
 
@@ -257,7 +262,8 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
   if (utf8Bytes(status.message) > MAX_MESSAGE_BYTES) {
     throw new RangeError(`google.rpc.Status.message exceeds ${MAX_MESSAGE_BYTES} UTF-8 bytes`)
   }
-  if (status.details.length > MAX_DETAILS + 3) {
+  // At most MAX_DETAILS caller details, plus one lifted ErrorInfo and one ErrorContext.
+  if (status.details.length > MAX_DETAILS + 2) {
     throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
   }
 
@@ -272,7 +278,6 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
 
   const details: ErrorDetail[] = []
   let errorContext: ErrorContext | undefined
-  let stackFromDebugInfo: string | undefined
 
   for (const any of status.details) {
     if (utf8Bytes(any.typeUrl) > MAX_TYPE_URL_BYTES) {
@@ -285,29 +290,20 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
       if (errorContext !== undefined) {
         throw new TypeError('google.rpc.Status contains duplicate gerror.v1.ErrorContext details')
       }
-      const unpacked = anyUnpack(any, ErrorContextSchema)
+      let unpacked: ErrorContext | undefined
+      try {
+        unpacked = anyUnpack(any, ErrorContextSchema)
+      } catch (err) {
+        // Protobuf-ES reports malformed bytes with plain Error or RangeError. Normalize them so
+        // callers (including gerror-connect's onInvalid: 'fallback') see a validation TypeError,
+        // while RangeError stays reserved for budget violations.
+        throw new TypeError('Malformed gerror.v1.ErrorContext detail', { cause: err })
+      }
       if (unpacked === undefined) {
         throw new TypeError('Failed to unpack gerror.v1.ErrorContext detail')
       }
       errorContext = unpacked
       continue
-    }
-
-    if (any.typeUrl === DEBUG_INFO_TYPE_URL) {
-      const unpacked = anyUnpack(any, DebugInfoSchema)
-      if (unpacked !== undefined && unpacked.detail === GERROR_STACK_DETAIL_TAG) {
-        if (stackFromDebugInfo !== undefined) {
-          throw new TypeError(
-            'google.rpc.Status contains duplicate gerror.v1.stack DebugInfo details',
-          )
-        }
-        const joined = unpacked.stackEntries.join('\n')
-        if (utf8Bytes(joined) > MAX_STACK_BYTES) {
-          throw new RangeError(`DebugInfo stack exceeds ${MAX_STACK_BYTES} UTF-8 bytes`)
-        }
-        stackFromDebugInfo = joined
-        continue
-      }
     }
 
     if (any.value.byteLength > MAX_DETAIL_BYTES) {
@@ -341,35 +337,28 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     throw new RangeError(`google.rpc.Status.details exceeds maximum count (${MAX_DETAILS})`)
   }
 
-  let name: string | undefined
-  let originalCode: string | number | undefined = originalRpcCode
+  let contextDiagnostics: ErrorDiagnostics | undefined
   let cause: ErrorCause | undefined
   let errors: GErrorJSON[] | undefined
 
   if (errorContext !== undefined) {
-    if (errorContext.name !== undefined) {
-      name = errorContext.name
-    }
-    if (originalCode === undefined) {
-      if (errorContext.originalRpcCode !== undefined) {
-        originalCode = errorContext.originalRpcCode
-      } else if (errorContext.originalErrorCode !== undefined) {
-        originalCode = errorContext.originalErrorCode
-      }
+    if (errorContext.diagnostics !== undefined) {
+      contextDiagnostics = decodeDiagnostics(errorContext.diagnostics)
     }
 
-    if (errorContext.cause.case === 'errorCause') {
+    if (errorContext.cause.case === 'error') {
       cause = {
         kind: 'error',
         error: decodeStatusNode(errorContext.cause.value, depth + 1, budget),
       }
-    } else if (errorContext.cause.case === 'valueCause') {
+    } else if (errorContext.cause.case === 'value') {
       cause = {
         kind: 'value',
         value: protoValueToJson(errorContext.cause.value, depth + 1, budget, budget.maxDepth),
       }
-    } else if (errorContext.cause.case === 'omittedCause') {
-      const mapped = PROTO_TO_REASON[errorContext.cause.value.reason] ?? 'unsupported-value'
+    } else if (errorContext.cause.case === 'omitted') {
+      // UNSPECIFIED and unknown enum values still record that a cause existed.
+      const mapped = PROTO_TO_REASON[errorContext.cause.value] ?? 'unsupported-value'
       cause = { kind: 'omitted', reason: mapped }
     }
 
@@ -381,14 +370,14 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     }
   }
 
+  // A non-canonical Status.code is the most direct evidence of the original code, so it takes
+  // precedence over ErrorContext.diagnostics.original_code.
+  const mergedDiagnostics: ErrorDiagnostics = {
+    ...contextDiagnostics,
+    ...(originalRpcCode !== undefined ? { originalCode: originalRpcCode } : {}),
+  }
   const diagnostics: ErrorDiagnostics | undefined =
-    name !== undefined || stackFromDebugInfo !== undefined || originalCode !== undefined
-      ? {
-          ...(name !== undefined ? { name } : {}),
-          ...(stackFromDebugInfo !== undefined ? { stack: stackFromDebugInfo } : {}),
-          ...(originalCode !== undefined ? { originalCode } : {}),
-        }
-      : undefined
+    Object.keys(mergedDiagnostics).length > 0 ? mergedDiagnostics : undefined
 
   return {
     version: 1,
@@ -446,7 +435,7 @@ function jsonToStatus(data: GErrorJSON, options?: ValidationOptions): Status {
 /**
  * Converts a `google.rpc.Status` message into a canonical `GErrorJSON` snapshot.
  *
- * @throws {TypeError} When `status.code` is `0` (`OK`) or `ErrorContext` is duplicated.
+ * @throws {TypeError} When `status.code` is `0` (`OK`), or `ErrorContext` is duplicated or malformed.
  * @throws {RangeError} When recursive depth or node budgets are exceeded.
  */
 function statusToJSON(status: Status, options?: ValidationOptions): GErrorJSON {

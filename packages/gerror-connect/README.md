@@ -57,7 +57,7 @@ console.log(restored.info?.reason) // 'TOKEN_EXPIRED'
 - Maps canonical `Code` (1–16), typed Protobuf details via `gerror-protobuf`, and local `cause` without leaking `ConnectError.cause` when relaying an existing `ConnectError` across hops.
 - A `GError` from another installed `gerror` copy is not `GError.isGError()`, so it fails closed like any non-`GError`. `toConnectError(GError.from(error))` bridges such copies and keeps their `code` and `info`, but `GError.from()` also turns a plain `Error` into `Code.Unknown` with its message, which then goes on the wire: use it only where sending those messages is acceptable.
 - Never copies `ConnectError.metadata` (`Headers` such as `authorization` or `cookie`) into `GError.details`.
-- Forwards unregistered `Any` details as raw `IncomingDetail` entries (`type` + `value` bytes). ConnectRPC normalizes custom `typeUrl` prefixes to `type.googleapis.com/<typeName>`; use `gerror-protobuf` `toStatus()` if custom `typeUrl` prefixes must be preserved verbatim.
+- Forwards every `Status` detail (including gerror's own `ErrorContext`) as a raw `{ type, value }` entry, so no schema registry is needed and the encoding is the same on the Connect, gRPC and gRPC-Web transports. ConnectRPC normalizes custom `typeUrl` prefixes to `type.googleapis.com/<typeName>`; use `gerror-protobuf` `toStatus()` if custom `typeUrl` prefixes must be preserved verbatim.
 
 ## Documentation
 

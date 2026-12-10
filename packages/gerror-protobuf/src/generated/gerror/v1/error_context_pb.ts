@@ -4,64 +4,79 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
-import type { Status } from "../../google/rpc/status_pb.ts";
-import { file_google_rpc_status } from "../../google/rpc/status_pb.ts";
 import type { Value } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_struct } from "@bufbuild/protobuf/wkt";
+import type { Status } from "../../google/rpc/status_pb.ts";
+import { file_google_rpc_status } from "../../google/rpc/status_pb.ts";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file gerror/v1/error_context.proto.
  */
 export const file_gerror_v1_error_context: GenFile = /*@__PURE__*/
-  fileDesc("Ch1nZXJyb3IvdjEvZXJyb3JfY29udGV4dC5wcm90bxIJZ2Vycm9yLnYxItMCCgxFcnJvckNvbnRleHQSEQoEbmFtZRgBIAEoCUgBiAEBEikKC2Vycm9yX2NhdXNlGAIgASgLMhIuZ29vZ2xlLnJwYy5TdGF0dXNIABItCgt2YWx1ZV9jYXVzZRgDIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5WYWx1ZUgAEjAKDW9taXR0ZWRfY2F1c2UYBCABKAsyFy5nZXJyb3IudjEuT21pdHRlZENhdXNlSAASIgoGZXJyb3JzGAUgAygLMhIuZ29vZ2xlLnJwYy5TdGF0dXMSHgoRb3JpZ2luYWxfcnBjX2NvZGUYBiABKAVIAogBARIgChNvcmlnaW5hbF9lcnJvcl9jb2RlGAcgASgJSAOIAQFCBwoFY2F1c2VCBwoFX25hbWVCFAoSX29yaWdpbmFsX3JwY19jb2RlQhYKFF9vcmlnaW5hbF9lcnJvcl9jb2RlItUBCgxPbWl0dGVkQ2F1c2USLgoGcmVhc29uGAEgASgOMh4uZ2Vycm9yLnYxLk9taXR0ZWRDYXVzZS5SZWFzb24ilAEKBlJlYXNvbhIWChJSRUFTT05fVU5TUEVDSUZJRUQQABIQCgxSRUFTT05fQ1lDTEUQARIWChJSRUFTT05fREVQVEhfTElNSVQQAhIVChFSRUFTT05fU0laRV9MSU1JVBADEhwKGFJFQVNPTl9VTlNVUFBPUlRFRF9WQUxVRRAEEhMKD1JFQVNPTl9SRURBQ1RFRBAFQmcKDWNvbS5nZXJyb3IudjFCEUVycm9yQ29udGV4dFByb3RvUAGiAgNHWFiqAglHZXJyb3IuVjHKAglHZXJyb3JcVjHiAhVHZXJyb3JcVjFcR1BCTWV0YWRhdGHqAgpHZXJyb3I6OlYxYgZwcm90bzM", [file_google_rpc_status, file_google_protobuf_struct]);
+  fileDesc("Ch1nZXJyb3IvdjEvZXJyb3JfY29udGV4dC5wcm90bxIJZ2Vycm9yLnYxIuMBCgxFcnJvckNvbnRleHQSKwoLZGlhZ25vc3RpY3MYASABKAsyFi5nZXJyb3IudjEuRGlhZ25vc3RpY3MSIwoFZXJyb3IYAiABKAsyEi5nb29nbGUucnBjLlN0YXR1c0gAEicKBXZhbHVlGAMgASgLMhYuZ29vZ2xlLnByb3RvYnVmLlZhbHVlSAASKwoHb21pdHRlZBgEIAEoDjIYLmdlcnJvci52MS5PbWl0dGVkUmVhc29uSAASIgoGZXJyb3JzGAUgAygLMhIuZ29vZ2xlLnJwYy5TdGF0dXNCBwoFY2F1c2UiegoLRGlhZ25vc3RpY3MSEQoEbmFtZRgBIAEoCUgBiAEBEhIKBXN0YWNrGAIgASgJSAKIAQESEAoGbnVtYmVyGAMgASgBSAASDgoEdGV4dBgEIAEoCUgAQg8KDW9yaWdpbmFsX2NvZGVCBwoFX25hbWVCCAoGX3N0YWNrKssBCg1PbWl0dGVkUmVhc29uEh4KGk9NSVRURURfUkVBU09OX1VOU1BFQ0lGSUVEEAASGAoUT01JVFRFRF9SRUFTT05fQ1lDTEUQARIeChpPTUlUVEVEX1JFQVNPTl9ERVBUSF9MSU1JVBACEh0KGU9NSVRURURfUkVBU09OX1NJWkVfTElNSVQQAxIkCiBPTUlUVEVEX1JFQVNPTl9VTlNVUFBPUlRFRF9WQUxVRRAEEhsKF09NSVRURURfUkVBU09OX1JFREFDVEVEEAVCZwoNY29tLmdlcnJvci52MUIRRXJyb3JDb250ZXh0UHJvdG9QAaICA0dYWKoCCUdlcnJvci5WMcoCCUdlcnJvclxWMeICFUdlcnJvclxWMVxHUEJNZXRhZGF0YeoCCkdlcnJvcjo6VjFiBnByb3RvMw", [file_google_protobuf_struct, file_google_rpc_status]);
 
 /**
+ * ErrorContext carries what google.rpc.Status cannot express about one GError.
+ *
+ * A GError is sent as a google.rpc.Status:
+ *   - Status.code, Status.message and Status.details carry GErrorJSON's
+ *     code, message and details.
+ *   - GErrorJSON.info is sent as one standard google.rpc.ErrorInfo detail.
+ *   - Everything else is in at most one ErrorContext, packed as an Any in
+ *     Status.details. A receiver rejects a Status with more than one.
+ *
+ * The sender omits ErrorContext when all of its fields would be empty.
+ *
  * @generated from message gerror.v1.ErrorContext
  */
 export type ErrorContext = Message<"gerror.v1.ErrorContext"> & {
   /**
-   * @generated from field: optional string name = 1;
+   * Origin diagnostics. Sent only when the sender opts in
+   * (diagnostics: 'include'); absent by default.
+   *
+   * @generated from field: gerror.v1.Diagnostics diagnostics = 1;
    */
-  name?: string | undefined;
+  diagnostics?: Diagnostics | undefined;
 
   /**
+   * Error.cause. The case names match GErrorJSON's cause.kind.
+   *
    * @generated from oneof gerror.v1.ErrorContext.cause
    */
   cause: {
     /**
-     * @generated from field: google.rpc.Status error_cause = 2;
+     * The cause is an error: a complete Status, which may carry its own
+     * ErrorContext.
+     *
+     * @generated from field: google.rpc.Status error = 2;
      */
     value: Status;
-    case: "errorCause";
+    case: "error";
   } | {
     /**
-     * @generated from field: google.protobuf.Value value_cause = 3;
+     * The cause is a non-error thrown value, as JSON.
+     *
+     * @generated from field: google.protobuf.Value value = 3;
      */
     value: Value;
-    case: "valueCause";
+    case: "value";
   } | {
     /**
-     * @generated from field: gerror.v1.OmittedCause omitted_cause = 4;
+     * A cause existed but was not sent.
+     *
+     * @generated from field: gerror.v1.OmittedReason omitted = 4;
      */
-    value: OmittedCause;
-    case: "omittedCause";
+    value: OmittedReason;
+    case: "omitted";
   } | { case: undefined; value?: undefined };
 
   /**
+   * AggregateError members, each a complete Status. Omitted when empty.
+   *
    * @generated from field: repeated google.rpc.Status errors = 5;
    */
   errors: Status[];
-
-  /**
-   * @generated from field: optional int32 original_rpc_code = 6;
-   */
-  originalRpcCode?: number | undefined;
-
-  /**
-   * @generated from field: optional string original_error_code = 7;
-   */
-  originalErrorCode?: string | undefined;
 };
 
 /**
@@ -72,60 +87,109 @@ export const ErrorContextSchema: GenMessage<ErrorContext> = /*@__PURE__*/
   messageDesc(file_gerror_v1_error_context, 0);
 
 /**
- * @generated from message gerror.v1.OmittedCause
+ * Diagnostics matches GErrorJSON.diagnostics.
+ *
+ * @generated from message gerror.v1.Diagnostics
  */
-export type OmittedCause = Message<"gerror.v1.OmittedCause"> & {
+export type Diagnostics = Message<"gerror.v1.Diagnostics"> & {
   /**
-   * @generated from field: gerror.v1.OmittedCause.Reason reason = 1;
+   * The origin error's name, such as "TypeError".
+   *
+   * @generated from field: optional string name = 1;
    */
-  reason: OmittedCause_Reason;
+  name?: string | undefined;
+
+  /**
+   * The origin error's stack trace.
+   *
+   * @generated from field: optional string stack = 2;
+   */
+  stack?: string | undefined;
+
+  /**
+   * The code the origin reported, such as an errno or HTTP status.
+   *
+   * @generated from oneof gerror.v1.Diagnostics.original_code
+   */
+  originalCode: {
+    /**
+     * Any finite JSON number, kept exactly.
+     *
+     * @generated from field: double number = 3;
+     */
+    value: number;
+    case: "number";
+  } | {
+    /**
+     * A string code, such as "ECONNREFUSED".
+     *
+     * @generated from field: string text = 4;
+     */
+    value: string;
+    case: "text";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
- * Describes the message gerror.v1.OmittedCause.
- * Use `create(OmittedCauseSchema)` to create a new message.
+ * Describes the message gerror.v1.Diagnostics.
+ * Use `create(DiagnosticsSchema)` to create a new message.
  */
-export const OmittedCauseSchema: GenMessage<OmittedCause> = /*@__PURE__*/
+export const DiagnosticsSchema: GenMessage<Diagnostics> = /*@__PURE__*/
   messageDesc(file_gerror_v1_error_context, 1);
 
 /**
- * @generated from enum gerror.v1.OmittedCause.Reason
+ * OmittedReason says why a cause was not sent. Matches
+ * GErrorJSON's { kind: 'omitted', reason }.
+ *
+ * @generated from enum gerror.v1.OmittedReason
  */
-export enum OmittedCause_Reason {
+export enum OmittedReason {
   /**
-   * @generated from enum value: REASON_UNSPECIFIED = 0;
+   * Not set. Receivers treat it, and any unknown value, as UNSUPPORTED_VALUE.
+   *
+   * @generated from enum value: OMITTED_REASON_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
-   * @generated from enum value: REASON_CYCLE = 1;
+   * The cause chain contains a cycle.
+   *
+   * @generated from enum value: OMITTED_REASON_CYCLE = 1;
    */
   CYCLE = 1,
 
   /**
-   * @generated from enum value: REASON_DEPTH_LIMIT = 2;
+   * The cause chain exceeds the depth budget.
+   *
+   * @generated from enum value: OMITTED_REASON_DEPTH_LIMIT = 2;
    */
   DEPTH_LIMIT = 2,
 
   /**
-   * @generated from enum value: REASON_SIZE_LIMIT = 3;
+   * The cause exceeds the size budget.
+   *
+   * @generated from enum value: OMITTED_REASON_SIZE_LIMIT = 3;
    */
   SIZE_LIMIT = 3,
 
   /**
-   * @generated from enum value: REASON_UNSUPPORTED_VALUE = 4;
+   * The cause cannot be represented as JSON.
+   *
+   * @generated from enum value: OMITTED_REASON_UNSUPPORTED_VALUE = 4;
    */
   UNSUPPORTED_VALUE = 4,
 
   /**
-   * @generated from enum value: REASON_REDACTED = 5;
+   * The sender redacted the cause (the default at RPC boundaries).
+   *
+   * @generated from enum value: OMITTED_REASON_REDACTED = 5;
    */
   REDACTED = 5,
 }
 
 /**
- * Describes the enum gerror.v1.OmittedCause.Reason.
+ * Describes the enum gerror.v1.OmittedReason.
  */
-export const OmittedCause_ReasonSchema: GenEnum<OmittedCause_Reason> = /*@__PURE__*/
-  enumDesc(file_gerror_v1_error_context, 1, 0);
+export const OmittedReasonSchema: GenEnum<OmittedReason> = /*@__PURE__*/
+  enumDesc(file_gerror_v1_error_context, 0);
 

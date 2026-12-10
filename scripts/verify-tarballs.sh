@@ -111,7 +111,31 @@ assert.equal(fromConnect.code, Code.NotFound)
 assert.equal(fromConnect.message, 'packed test')
 assert.deepEqual(fromConnect.cause, { id: 42 })
 assert.deepEqual(fromConnect.info, info)
-assert.equal('errorInfo' in (await import('gerror-protobuf')), false)
+const protobufMod = await import('gerror-protobuf')
+const connectMod = await import('gerror-connect')
+assert.equal('errorInfo' in protobufMod, false)
+// 2.7.0 (RFC #67): the public surface is Status codec + standard google.rpc details only.
+assert.deepEqual(Object.keys(protobufMod).sort(), [
+  'BadRequestSchema',
+  'DebugInfoSchema',
+  'ErrorInfoSchema',
+  'HelpSchema',
+  'LocalizedMessageSchema',
+  'PreconditionFailureSchema',
+  'QuotaFailureSchema',
+  'RequestInfoSchema',
+  'ResourceInfoSchema',
+  'RetryInfoSchema',
+  'StatusSchema',
+  'fromStatus',
+  'packDetail',
+  'toStatus',
+  'unpackDetail',
+])
+for (const removed of ['createGErrorRegistry', 'upgradeJSON', 'ErrorContextSchema', 'OmittedCauseSchema', 'OmittedCause_Reason']) {
+  assert.equal(removed in protobufMod, false, `gerror-protobuf must not export ${removed}`)
+}
+assert.deepEqual(Object.keys(connectMod).sort(), ['fromConnectError', 'toConnectError'])
 console.log(`pack-testing passed on Node ${process.version}`)
 EOF
 
@@ -121,6 +145,9 @@ import { Code, GError, type GErrorInfo } from 'gerror'
 // @ts-expect-error removed in 2.4.0
 import type { ErrorInfo as Removed } from 'gerror'
 import type { ErrorInfo } from 'gerror-protobuf'
+// @ts-expect-error removed in 2.7.0 (RFC #67)
+import type { ErrorContext } from 'gerror-protobuf'
+import { type ConnectErrorOptions, toConnectError } from 'gerror-connect'
 
 const err = new GError('typed', { code: Code.NotFound, info: { domain: 'd', reason: 'R' } })
 // `GErrorInfo` is the type of `err.info`, and imports next to gerror-protobuf's
@@ -130,7 +157,11 @@ const info: GErrorInfo | undefined = err.info
 // plain identity data is not one.
 // @ts-expect-error GErrorInfo has no protobuf `$typeName`
 const message: ErrorInfo = { domain: 'd', reason: 'R', metadata: {} } as GErrorInfo
-export { info, message, type Removed }
+// The connect `registry` option was removed in 2.7.0: details always travel as raw bytes.
+// @ts-expect-error unknown option
+const connectOptions: ConnectErrorOptions = { registry: undefined }
+toConnectError(err, connectOptions)
+export { info, message, type Removed, type ErrorContext }
 TS
 cat > tsconfig.json <<'JSON'
 {

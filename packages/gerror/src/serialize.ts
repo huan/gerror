@@ -11,7 +11,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
-  ErrorInfo,
+  GErrorInfo,
   GErrorJSON,
   JsonValue,
   SerializationOptions,
@@ -44,7 +44,7 @@ interface SerializeContext {
   remainingNodes: number
   budgetError?: RangeError
   hasRootSanitizedInfo?: boolean
-  rootSanitizedInfo?: ErrorInfo
+  rootSanitizedInfo?: GErrorInfo
 }
 
 function throwBudgetError(ctx: SerializeContext, message: string): never {
@@ -97,7 +97,7 @@ function encodeBytesBase64(bytes: Uint8Array): string {
   return out.join('')
 }
 
-function encodeErrorInfoBase64(info: ErrorInfo): string {
+function encodeErrorInfoBase64(info: GErrorInfo): string {
   const out: number[] = []
   if (info.reason.length > 0) {
     pushLengthDelimited(out, 0x0a, utf8Encoder.encode(info.reason))
@@ -295,7 +295,7 @@ function buildDiagnostics(err: Error): ErrorDiagnostics | undefined {
 function readGErrorFields(err: Error): {
   readonly code: Code
   readonly details: readonly ErrorDetail[]
-  readonly info?: ErrorInfo
+  readonly info?: GErrorInfo
 } {
   if (!isBrandedGError(err)) {
     return { code: Code.Unknown, details: [] }
@@ -303,7 +303,7 @@ function readGErrorFields(err: Error): {
   const candidate = err as Error & {
     code: Code
     details: readonly ErrorDetail[]
-    info?: ErrorInfo
+    info?: GErrorInfo
   }
   const info = candidate.info !== undefined ? validateErrorInfo(candidate.info, false) : undefined
   assertNoErrorInfoConflict(info, candidate.details)

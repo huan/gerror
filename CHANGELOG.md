@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.3.0] - 2026-12-10
+
+### Added
+- **`GErrorInfo` type (`#57`):** `gerror` exports `GErrorInfo` (`{ domain, reason, metadata? }`) as the type of `err.info`, `GErrorOptions.info` and `GErrorJSON.info`, named like `GErrorJSON` / `GErrorOptions`. It can be imported next to `gerror-protobuf`'s generated `ErrorInfo` message without an alias. Type-only; no runtime change.
+
+### Deprecated
+- **`ErrorInfo` type from `gerror` (`#57`):** Use `GErrorInfo`. `ErrorInfo` remains an alias of the same type until 3.0; it collided with `gerror-protobuf`'s `ErrorInfo` (the protobuf message returned by the deprecated `errorInfo()`).
+
+### Changed
+- **Lockstep peers `^2.3.0`:** `gerror-protobuf` and `gerror-connect` require `gerror` (and `gerror-protobuf`) `^2.3.0`, because their declarations use `GErrorInfo`.
+
+### Documentation
+- `gerror-protobuf` and `gerror-connect` READMEs: `toStatus()` / `toConnectError()` fail closed on a `GError` from another installed copy; `GError.from()` bridges it, but also sends plain `Error` messages as `Code.Unknown`.
+
 ## [2.2.0] - 2026-12-10
 
 ### Added
@@ -13,6 +27,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - **Cyclic `GErrorJSON` rejection:** `GError.fromJSON()` now throws `TypeError` (`Cyclic reference in GErrorJSON...`) immediately on cyclic object graphs instead of exhausting the node/depth budget with `RangeError`.
+- **Receivers lift identity out of `details` (`#45`):** `fromStatus()` and `fromConnectError()` now move a lone canonical `google.rpc.ErrorInfo` from `details` into `err.info` (2.1.0 left it in `details`). Code that scans `err.details` for it finds nothing; read `err.info`, or the deprecated `errorInfo()`, which handles both shapes.
 - **Unified `detailPolicy`, own-property decoding & `upgradeJSON()` hardening (`#53`, `#55`, `#56`):**
   - `toJSON({ detailPolicy })` and `toStatus(..., { detailPolicy })` apply `detailPolicy` to `err.info` once per node before `maxBytes` sizing and `overflow: 'degrade'`: returning `undefined` omits `info`, returning the detail unchanged keeps `info`, and returning any other detail omits `info` and emits that replacement in `details[]`.
   - `GError.fromJSON()` now ignores inherited (prototype) properties, reading own properties only.

@@ -14,7 +14,7 @@ import {
   type ErrorCause,
   type ErrorDetail,
   type ErrorDiagnostics,
-  type ErrorInfo as CoreErrorInfo,
+  type GErrorInfo,
   GError,
   type GErrorJSON,
   type SerializationOptions,
@@ -319,7 +319,7 @@ function decodeStatusNode(status: Status, depth: number, budget: StatusBudget): 
     }
   }
 
-  let info: CoreErrorInfo | undefined
+  let info: GErrorInfo | undefined
   const errorInfoIndices: number[] = []
   for (let i = 0; i < details.length; i += 1) {
     const entry = details[i]

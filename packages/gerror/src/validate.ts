@@ -11,7 +11,7 @@ import type {
   ErrorCause,
   ErrorDetail,
   ErrorDiagnostics,
-  ErrorInfo,
+  GErrorInfo,
   GErrorJSON,
   JsonValue,
   ValidationOptions,
@@ -152,7 +152,7 @@ export function validateErrorInfo(
   raw: unknown,
   foreignRealmRecords = false,
   freeze = false,
-): ErrorInfo {
+): GErrorInfo {
   if (!isPlainRecord(raw, foreignRealmRecords)) {
     throw new TypeError('ErrorInfo must be a plain object')
   }
@@ -215,7 +215,7 @@ export function validateErrorInfo(
     }
   }
 
-  const normalized: ErrorInfo = {
+  const normalized: GErrorInfo = {
     domain,
     reason,
     ...(metadata !== undefined ? { metadata } : {}),
@@ -233,7 +233,7 @@ export function isErrorInfoTypeUrl(typeUrl: string): boolean {
 }
 
 export function assertNoErrorInfoConflict(
-  info: ErrorInfo | undefined,
+  info: GErrorInfo | undefined,
   details: readonly ErrorDetail[],
 ): void {
   if (info === undefined) {

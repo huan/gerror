@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [2.2.0] - 2026-12-10
 
 ### Added
 - **Polyglot JSON Schema, Python conformance & `proto/` packaging (`#49`):** Published structural `GErrorJSON` v1 JSON Schema at `gerror/schema/gerror-json.v1.json` with bidirectional conformance tests against `validate.ts`, added `proto/` to `gerror-protobuf` `"files"` and `buf.build/huan/gerror` to `buf.yaml`, and added Python 3 ⇄ TypeScript conformance fixtures (`tests/fixtures/python/conformance.py`, `tests/interoperability/python-fixtures.test.ts`) plus `docs/python-interop.md`.
@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - **Cyclic `GErrorJSON` rejection:** `GError.fromJSON()` now throws `TypeError` (`Cyclic reference in GErrorJSON...`) immediately on cyclic object graphs instead of exhausting the node/depth budget with `RangeError`.
+- **Unified `detailPolicy` & identity hardening (`#53`, `#55`, `#56`):** `toJSON({ detailPolicy })` and `toStatus(..., { detailPolicy })` now apply `detailPolicy` to `err.info` once per node in core serialization before `maxBytes` sizing and `overflow: 'degrade'`, using a zero-dependency `google.rpc.ErrorInfo` encoder. Enforced `DEFAULT_MAX_INFO_BYTES` (`12_288`) on UTF-8 JSON bytes, own-property reads (`Object.hasOwn()`) in `validate.ts` and `upgradeJSON()`, canonical-only `ErrorInfo` lifting, and unchanged pass-through of malformed nodes (`>32` details, sparse arrays, extra wrapper/detail keys, polluted prototypes) in `upgradeJSON()`. Bumped lockstep `peerDependencies` to `^2.2.0`.
 
 ## [2.1.0] - 2026-12-09
 

@@ -116,21 +116,18 @@ EOF
 
 # Type-level contract of the shipped declarations: compiled, never run.
 cat > types-check.ts <<'TS'
-import { Code, type ErrorInfo as DeprecatedErrorInfo, GError, type GErrorInfo } from 'gerror'
+import { Code, GError, type GErrorInfo } from 'gerror'
 import type { ErrorInfo } from 'gerror-protobuf'
 
 const err = new GError('typed', { code: Code.NotFound, info: { domain: 'd', reason: 'R' } })
 // `GErrorInfo` is the type of `err.info`, and imports next to gerror-protobuf's
 // `ErrorInfo` without an alias.
 const info: GErrorInfo | undefined = err.info
-// The deprecated core alias is the same type, both ways.
-const legacy: DeprecatedErrorInfo | undefined = info
-const roundTrip: GErrorInfo | undefined = legacy
 // gerror-protobuf's `ErrorInfo` is the generated message, a different type:
 // plain identity data is not one.
 // @ts-expect-error GErrorInfo has no protobuf `$typeName`
 const message: ErrorInfo = { domain: 'd', reason: 'R', metadata: {} } as GErrorInfo
-export { message, roundTrip }
+export { info, message }
 TS
 cat > tsconfig.json <<'JSON'
 {

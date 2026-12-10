@@ -166,29 +166,6 @@ export function unpackDetail<Desc extends DescMessage>(
 }
 
 /**
- * Extracts and unpacks `google.rpc.ErrorInfo` from a `GError` or `GErrorJSON`,
- * preferring `error.info` when present and falling back to scanning `details`.
- *
- * @deprecated Read `err.info` directly (or call `upgradeJSON()` for legacy `GErrorJSON`).
- */
-export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
-  if (error.info !== undefined) {
-    return create(ErrorInfoSchema, {
-      domain: error.info.domain,
-      reason: error.info.reason,
-      ...(error.info.metadata !== undefined ? { metadata: { ...error.info.metadata } } : {}),
-    })
-  }
-  for (const detail of error.details) {
-    const unpacked = unpackDetail(detail, ErrorInfoSchema)
-    if (unpacked !== undefined) {
-      return unpacked
-    }
-  }
-  return undefined
-}
-
-/**
  * Attempts to decode `google.rpc.ErrorInfo` wire bytes into a canonical core
  * `GErrorInfo` object. Returns `undefined` if decoding fails, unknown protobuf
  * fields (`$unknown`) are present, or the value violates core `GErrorInfo`

@@ -35,20 +35,13 @@ export interface ErrorDetail {
  * `google.rpc.ErrorInfo` as plain data, the type of `GError#info`.
  *
  * Named `GErrorInfo` (like `GErrorJSON` / `GErrorOptions`) so it never collides
- * with `gerror-protobuf`'s `ErrorInfo`, which is the generated protobuf
- * message (with `$typeName`) returned by the deprecated `errorInfo()`.
+ * with `gerror-protobuf`'s generated `ErrorInfo` protobuf message.
  */
 export interface GErrorInfo {
   readonly domain: string
   readonly reason: string
   readonly metadata?: Readonly<Record<string, string>>
 }
-
-/**
- * @deprecated Use `GErrorInfo`. Same type; kept for 2.2.0 imports until 3.0.
- * The name collides with `gerror-protobuf`'s generated `ErrorInfo` message.
- */
-export type ErrorInfo = GErrorInfo
 
 /**
  * Optional diagnostic metadata excluded by default for privacy.

@@ -14,7 +14,6 @@ import {
   createGErrorRegistry,
   DebugInfoSchema,
   ErrorContextSchema,
-  errorInfo,
   ErrorInfoSchema,
   fromStatus,
   packDetail,
@@ -473,14 +472,6 @@ describe('gerror-protobuf', () => {
     )
     assert.equal(unpackDetail(packed, RetryInfoSchema), undefined)
 
-    const withInfo = new GError('not ready', {
-      code: Code.FailedPrecondition,
-      details: [packed],
-    })
-    assert.equal(errorInfo(withInfo)?.reason, 'PUPPET_NOT_READY')
-    assert.equal(errorInfo(withInfo.toJSON())?.domain, 'wechaty.dev')
-    assert.equal(errorInfo(new GError('no info')), undefined)
-
     // Oversized DebugInfo stack rejected by fromStatus()
     const hugeDebugStatus = create(StatusSchema, {
       code: Code.Internal,
@@ -773,7 +764,7 @@ describe('gerror-protobuf', () => {
     assert.throws(() => upgradeJSON({ ...full, errors: [...groups, group] }), RangeError)
   })
 
-  it('round-trips err.info, preserves 2+ legacy ErrorInfo details, and supports upgradeJSON() & deprecated errorInfo()', () => {
+  it('round-trips err.info, preserves 2+ legacy ErrorInfo details, and supports upgradeJSON()', () => {
     const withInfo = new GError('rate limited', {
       code: Code.ResourceExhausted,
       info: {
@@ -782,11 +773,6 @@ describe('gerror-protobuf', () => {
         metadata: { retryAfter: '5s' },
       },
     })
-
-    // Deprecated errorInfo() returns err.info when present
-    assert.equal(errorInfo(withInfo)?.domain, 'wechaty.dev')
-    assert.equal(errorInfo(withInfo)?.reason, 'RATE_LIMITED')
-    assert.deepEqual(errorInfo(withInfo)?.metadata, { retryAfter: '5s' })
 
     const status = toStatus(withInfo)
     const restored = fromStatus(status)
@@ -811,7 +797,7 @@ describe('gerror-protobuf', () => {
     const restoredMulti = fromStatus(twoLegacyStatus)
     assert.equal(restoredMulti.info, undefined)
     assert.equal(restoredMulti.details.length, 2)
-    assert.equal(errorInfo(restoredMulti)?.reason, 'REASON_ONE')
+    assert.equal(unpackDetail(restoredMulti.details[0]!, ErrorInfoSchema)?.reason, 'REASON_ONE')
 
     // upgradeJSON() lifts lone ErrorInfo recursively and leaves 2+ untouched
     const legacySnapshot: GErrorJSON = {

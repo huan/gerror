@@ -5,10 +5,11 @@ All notable changes to this project will be documented in this file.
 ## [2.3.0] - 2026-12-10
 
 ### Added
-- **`GErrorInfo` type (`#57`):** `gerror` exports `GErrorInfo` (`{ domain, reason, metadata? }`) as the type of `err.info`, `GErrorOptions.info` and `GErrorJSON.info`, named like `GErrorJSON` / `GErrorOptions`. It can be imported next to `gerror-protobuf`'s generated `ErrorInfo` message without an alias. Type-only; no runtime change.
+- **`GErrorInfo` type (`#57`):** `gerror` exports `GErrorInfo` (`{ domain, reason, metadata? }`) as the type of `err.info`, `GErrorOptions.info` and `GErrorJSON.info`, named like `GErrorJSON` / `GErrorOptions`. It can be imported next to `gerror-protobuf`'s generated `ErrorInfo` message without an alias.
 
-### Deprecated
-- **`ErrorInfo` type from `gerror` (`#57`):** Use `GErrorInfo`. `ErrorInfo` remains an alias of the same type until 3.0; it collided with `gerror-protobuf`'s `ErrorInfo` (the protobuf message returned by the deprecated `errorInfo()`).
+### Removed
+- **`ErrorInfo` type alias from `gerror`:** Replaced by `GErrorInfo` (avoids colliding with `gerror-protobuf`'s generated `ErrorInfo` protobuf message).
+- **`errorInfo()` helper from `gerror-protobuf`:** Read `err.info` directly, or call `upgradeJSON()` for legacy `GErrorJSON` (and `unpackDetail(detail, ErrorInfoSchema)` if inspecting 2+ `ErrorInfo` entries in `details[]`).
 
 ### Changed
 - **Lockstep peers `^2.3.0`:** `gerror-protobuf` and `gerror-connect` require `gerror` (and `gerror-protobuf`) `^2.3.0`, because their declarations use `GErrorInfo`.

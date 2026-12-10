@@ -161,10 +161,9 @@ const err = new GError('Puppet not ready', {
 err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { puppetId: 'p1', attempt: '1' } } (frozen)
 ```
 
-- `err.info` has type `GErrorInfo` (`import type { GErrorInfo } from 'gerror'`).
-  Its 2.2.0 name `ErrorInfo` is a deprecated alias of the same type: it
-  collides with `gerror-protobuf`'s `ErrorInfo`, which is the generated
-  protobuf message, not identity data.
+- `err.info` has type `GErrorInfo` (`import type { GErrorInfo } from 'gerror'`),
+  distinct from `gerror-protobuf`'s `ErrorInfo` (the generated protobuf
+  message type).
 
 - `domain` and `reason` are non-empty strings of up to 256 UTF-8 bytes each.
   Optional `metadata` accepts up to 32 string entries (128 bytes per key,
@@ -182,13 +181,12 @@ err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { pup
 `ErrorInfo` detail without `info` is still accepted. Prefer `info` for new
 code. Receivers changed in 2.2.0: `fromStatus()` and `fromConnectError()`
 move a lone canonical `ErrorInfo` out of `details` into `info`, so code that
-scans `err.details` for it finds nothing; read `err.info` (the deprecated
-`errorInfo()` handles both shapes). For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
+scans `err.details` for it finds nothing; read `err.info` (or use
+`unpackDetail(detail, ErrorInfoSchema)` when 2+ `ErrorInfo` details are present).
+For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
 `gerror-protobuf` (which takes a parsed `GErrorJSON` object) before
 `GError.fromJSON()` to move a lone representable legacy detail into `info` on each
 node. A 2.1.0 JSON reader accepts the new snapshot but ignores `info`.
-The deprecated `errorInfo(err)` helper returns a protobuf message derived
-from `info`, or reads the first legacy identity detail.
 
 ```ts
 import { GError } from 'gerror'

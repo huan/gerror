@@ -77,7 +77,7 @@ function readOwnProperty(
   foreignRealmRecords: boolean,
 ): unknown {
   if (!foreignRealmRecords) {
-    return obj[key]
+    return Object.hasOwn(obj, key) ? obj[key] : undefined
   }
   const desc = Object.getOwnPropertyDescriptor(obj, key)
   if (desc === undefined) {
@@ -174,7 +174,6 @@ export function validateErrorInfo(
   if (reasonBytes > DEFAULT_MAX_INFO_REASON_BYTES) {
     throw new RangeError(`ErrorInfo.reason exceeds ${DEFAULT_MAX_INFO_REASON_BYTES} UTF-8 bytes`)
   }
-  let totalInfoBytes = domainBytes + reasonBytes
 
   const rawMetadata = readOwnProperty(raw, 'metadata', foreignRealmRecords)
   let metadata: Record<string, string> | undefined
@@ -209,10 +208,6 @@ export function validateErrorInfo(
           `ErrorInfo.metadata["${key}"] exceeds ${DEFAULT_MAX_INFO_METADATA_VALUE_BYTES} UTF-8 bytes`,
         )
       }
-      totalInfoBytes += keyBytes + valBytes
-      if (totalInfoBytes > DEFAULT_MAX_INFO_BYTES) {
-        throw new RangeError(`ErrorInfo exceeds ${DEFAULT_MAX_INFO_BYTES} UTF-8 bytes`)
-      }
       metadata[key] = val
     }
     if (freeze) {
@@ -224,6 +219,9 @@ export function validateErrorInfo(
     domain,
     reason,
     ...(metadata !== undefined ? { metadata } : {}),
+  }
+  if (utf8ByteLength(JSON.stringify(normalized)) > DEFAULT_MAX_INFO_BYTES) {
+    throw new RangeError(`ErrorInfo exceeds ${DEFAULT_MAX_INFO_BYTES} UTF-8 JSON bytes`)
   }
   return freeze ? Object.freeze(normalized) : normalized
 }

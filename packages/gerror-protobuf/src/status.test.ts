@@ -1069,6 +1069,121 @@ describe('gerror-protobuf', () => {
     assert.equal((nestedDenied.cause as GError).info, undefined)
     assert.equal((nestedDenied.errors?.[0] as GError | undefined)?.info, undefined)
 
+    // Core ErrorInfo encoder matches toBinary(ErrorInfoSchema) byte-for-byte on canonical fixture
+    let capturedDetailValue: string | undefined
+    const canonicalInfoErr = new GError('canonical-bytes', {
+      code: Code.FailedPrecondition,
+      info: {
+        domain: 'wechaty.dev',
+        reason: 'PUPPET_NOT_READY',
+        metadata: { a: '1', b: '2' },
+      },
+    })
+    canonicalInfoErr.toJSON({
+      detailPolicy: (d) => {
+        capturedDetailValue = d.value
+        return d
+      },
+    })
+    const expectedBase64 = Buffer.from(
+      toBinary(
+        ErrorInfoSchema,
+        create(ErrorInfoSchema, {
+          reason: 'PUPPET_NOT_READY',
+          domain: 'wechaty.dev',
+          metadata: { a: '1', b: '2' },
+        }),
+      ),
+    ).toString('base64')
+    assert.equal(capturedDetailValue, expectedBase64)
+
+    // Non-canonical typeUrl prefix (and canonical + custom prefix) stay opaque in details[]
+    const customPrefixAny = create(AnySchema, {
+      typeUrl: 'example.com/google.rpc.ErrorInfo',
+      value: toBinary(
+        ErrorInfoSchema,
+        create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'CUSTOM_PREFIX' }),
+      ),
+    })
+    const decodedCustomPrefix = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'custom-prefix',
+        details: [customPrefixAny],
+      }),
+    )
+    assert.equal(decodedCustomPrefix.info, undefined)
+    assert.equal(decodedCustomPrefix.details[0]?.typeUrl, 'example.com/google.rpc.ErrorInfo')
+
+    const customPlusCanonical = fromStatus(
+      create(StatusSchema, {
+        code: Code.FailedPrecondition,
+        message: 'ambiguous-prefix',
+        details: [
+          customPrefixAny,
+          anyPack(
+            ErrorInfoSchema,
+            create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'CANONICAL' }),
+          ),
+        ],
+      }),
+    )
+    assert.equal(customPlusCanonical.info, undefined)
+    assert.equal(customPlusCanonical.details.length, 2)
+
+    const customSnap: GErrorJSON = {
+      version: 1,
+      code: Code.FailedPrecondition,
+      message: 'custom-snap',
+      details: decodedCustomPrefix.details,
+    }
+    assert.equal(upgradeJSON(customSnap).info, undefined)
+    assert.deepEqual(upgradeJSON(customSnap).details, decodedCustomPrefix.details)
+
+    // upgradeJSON() returns malformed nodes unchanged so fromJSON(upgradeJSON(bad)) throws same TypeError
+    const malformedInputs: readonly unknown[] = [
+      null,
+      'not-an-object',
+      { version: 1, code: 2, message: 'x', details: 'not-array' },
+      { version: 1, code: 2, message: 'x', details: [], errors: 'not-array' },
+      { version: 1, code: 2, message: 'x', details: [], cause: { kind: 'error', error: 123 } },
+    ]
+    for (const bad of malformedInputs) {
+      let directErr: unknown
+      try {
+        GError.fromJSON(bad)
+      } catch (e) {
+        directErr = e
+      }
+      assert.ok(directErr instanceof Error)
+      assert.throws(
+        () => GError.fromJSON(upgradeJSON(bad as GErrorJSON)),
+        (err: unknown) => {
+          assert.equal((err as Error).constructor, (directErr as Error).constructor)
+          assert.equal((err as Error).message, (directErr as Error).message)
+          return true
+        },
+      )
+    }
+
+    // Legacy Status -> fromStatus -> toJSON({ detailPolicy: deny }) redacts at every depth including degrade
+    const legacyTreeStatus = toStatus(
+      new GError('root', {
+        code: Code.Internal,
+        info: { domain: 'wechaty.dev', reason: 'ROOT_ID' },
+        cause: new GError('child', { info: { domain: 'wechaty.dev', reason: 'CHILD_ID' } }),
+        errors: [new GError('agg', { info: { domain: 'wechaty.dev', reason: 'AGG_ID' } })],
+      }),
+      { cause: 'include' },
+    )
+    const redactedTreeJson = fromStatus(legacyTreeStatus).toJSON({ detailPolicy: () => undefined })
+    assert.equal(redactedTreeJson.info, undefined)
+    assert.equal(
+      redactedTreeJson.cause?.kind === 'error' ? redactedTreeJson.cause.error.info : 'wrong',
+      undefined,
+    )
+    assert.equal(redactedTreeJson.errors?.[0]?.info, undefined)
+
     // 32 ordinary details + info with identity detailPolicy keeps all 33 wire entries under throw & degrade
     const thirtyTwoOrdinary = Array.from({ length: 32 }, (_, i) => ({
       typeUrl: `type.googleapis.com/acme.v1.D${i}`,
@@ -1111,5 +1226,241 @@ describe('gerror-protobuf', () => {
     )
     assert.equal(opaqueReplacement.info, undefined)
     assert.equal(opaqueReplacement.details.length, 1)
+  })
+
+  it('supports detailPolicy unpacking, redacting metadata.token, and re-encoding across toJSON and toStatus', () => {
+    const err = new GError('auth failure', {
+      code: Code.Unauthenticated,
+      info: {
+        domain: 'auth.wechaty.dev',
+        reason: 'TOKEN_EXPIRED',
+        metadata: { token: 'secret-jwt-123', requestId: 'req-42' },
+      },
+    })
+
+    const redactTokenPolicy = (detail: { typeUrl: string; value: string }) => {
+      if (detail.typeUrl !== 'type.googleapis.com/google.rpc.ErrorInfo') {
+        return detail
+      }
+      const unpacked = unpackDetail(detail, ErrorInfoSchema)
+      assert.ok(unpacked)
+      const { token: _removed, ...restMeta } = unpacked.metadata
+      const redacted = create(ErrorInfoSchema, {
+        domain: unpacked.domain,
+        reason: unpacked.reason,
+        metadata: restMeta,
+      })
+      return packDetail(ErrorInfoSchema, redacted)
+    }
+
+    const json = err.toJSON({ detailPolicy: redactTokenPolicy })
+    assert.equal(json.info, undefined)
+    assert.equal(json.details.length, 1)
+    const jsonUnpacked = unpackDetail(json.details[0]!, ErrorInfoSchema)
+    assert.ok(jsonUnpacked)
+    assert.equal(jsonUnpacked.reason, 'TOKEN_EXPIRED')
+    assert.equal(jsonUnpacked.domain, 'auth.wechaty.dev')
+    assert.deepEqual(jsonUnpacked.metadata, { requestId: 'req-42' })
+    assert.equal('token' in jsonUnpacked.metadata, false)
+
+    const status = toStatus(err, { detailPolicy: redactTokenPolicy })
+    assert.equal(status.details.length, 1)
+    const wireBytes = status.details[0]!.value
+    const wireUnpacked = fromBinary(ErrorInfoSchema, wireBytes)
+    assert.equal(wireUnpacked.reason, 'TOKEN_EXPIRED')
+    assert.equal(wireUnpacked.domain, 'auth.wechaty.dev')
+    assert.deepEqual(wireUnpacked.metadata, { requestId: 'req-42' })
+    assert.equal('token' in wireUnpacked.metadata, false)
+
+    const restored = fromStatus(status)
+    assert.deepEqual(restored.info, {
+      domain: 'auth.wechaty.dev',
+      reason: 'TOKEN_EXPIRED',
+      metadata: { requestId: 'req-42' },
+    })
+    assert.deepEqual(restored.details, [])
+  })
+
+  it('encodes multi-byte UTF-8, >=128B varint, out-of-order keys, empty metadata values, and 32-entry ~10 KiB info identically to protobuf', () => {
+    const captured: Array<{ typeUrl: string; value: string }> = []
+    const capturePolicy = (detail: { typeUrl: string; value: string }) => {
+      captured.push(detail)
+      return detail
+    }
+
+    const longValue = 'x'.repeat(200) // >= 128B triggers 2-byte length varint
+    const richErr = new GError('utf8-and-varint', {
+      code: Code.InvalidArgument,
+      info: {
+        domain: 'api.微信.example',
+        reason: 'ERR_校验_🚀',
+        metadata: {
+          zeta: 'last-inserted-first',
+          alpha: longValue,
+          emptyVal: '',
+          unicodeKey: '值-🎉',
+        },
+      },
+    })
+
+    captured.length = 0
+    richErr.toJSON({ detailPolicy: capturePolicy })
+    assert.equal(captured.length, 1)
+    const unpackedRich = unpackDetail(captured[0]!, ErrorInfoSchema)
+    assert.ok(unpackedRich)
+    assert.equal(unpackedRich.reason, 'ERR_校验_🚀')
+    assert.equal(unpackedRich.domain, 'api.微信.example')
+    assert.deepEqual(unpackedRich.metadata, {
+      alpha: longValue,
+      emptyVal: '',
+      unicodeKey: '值-🎉',
+      zeta: 'last-inserted-first',
+    })
+
+    // 32-entry metadata ~10 KiB boundary (under DEFAULT_MAX_INFO_BYTES = 12288)
+    const thirtyTwoEntries: Record<string, string> = {}
+    for (let i = 0; i < 32; i++) {
+      thirtyTwoEntries[`k${String(31 - i).padStart(2, '0')}`] = 'v'.repeat(300)
+    }
+    const maxEntriesErr = new GError('32-entries-10kib', {
+      code: Code.ResourceExhausted,
+      info: {
+        domain: 'quota.wechaty.dev',
+        reason: 'QUOTA_LIMIT',
+        metadata: thirtyTwoEntries,
+      },
+    })
+
+    captured.length = 0
+    maxEntriesErr.toJSON({ detailPolicy: capturePolicy })
+    assert.equal(captured.length, 1)
+    const unpackedMax = unpackDetail(captured[0]!, ErrorInfoSchema)
+    assert.ok(unpackedMax)
+    assert.equal(unpackedMax.reason, 'QUOTA_LIMIT')
+    assert.equal(unpackedMax.domain, 'quota.wechaty.dev')
+    assert.equal(Object.keys(unpackedMax.metadata).length, 32)
+    assert.deepEqual(unpackedMax.metadata, thirtyTwoEntries)
+  })
+
+  it('hardens upgradeJSON() against prototype pollution, malformed details/sparse arrays, and extra cause-wrapper keys', () => {
+    const validDetail = packDetail(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'LEGACY_ERR' }),
+    )
+
+    // 1. Polluted Object.prototype properties are ignored by own-property reads
+    const proto = Object.prototype as Record<string, unknown>
+    proto['version'] = 1
+    proto['info'] = { domain: 'evil.example', reason: 'POLLUTED' }
+    let upgradedMissingVersion: GErrorJSON
+    let upgradedMissingInfo: GErrorJSON
+    try {
+      const missingVersion = { code: Code.Internal, message: 'x', details: [] }
+      upgradedMissingVersion = upgradeJSON(missingVersion as unknown as GErrorJSON)
+      assert.equal(Object.hasOwn(upgradedMissingVersion, 'version'), false)
+      assert.equal(Object.hasOwn(upgradedMissingVersion, 'info'), false)
+
+      const missingInfo = { version: 1, code: Code.Internal, message: 'x', details: [] }
+      upgradedMissingInfo = upgradeJSON(missingInfo as unknown as GErrorJSON)
+      assert.equal(Object.hasOwn(upgradedMissingInfo, 'info'), false)
+    } finally {
+      delete proto['version']
+      delete proto['info']
+    }
+    assert.throws(() => GError.fromJSON(upgradedMissingVersion), TypeError)
+    assert.equal(GError.fromJSON(upgradedMissingInfo).info, undefined)
+
+    // 2. Detail with extra keys is not lifted away before fromJSON() validates it
+    const extraDetailSnap = {
+      version: 1,
+      code: Code.Internal,
+      message: 'extra-detail-key',
+      details: [{ ...validDetail, extra: true }],
+    }
+    const upgradedExtraDetail = upgradeJSON(extraDetailSnap as unknown as GErrorJSON)
+    assert.equal(upgradedExtraDetail.info, undefined)
+    assert.equal(upgradedExtraDetail.details.length, 1)
+    assert.throws(() => GError.fromJSON(upgradedExtraDetail), TypeError)
+
+    // 3. Sparse details array is not compacted by filter()
+    // biome-ignore lint/suspicious/noSparseArray: intentionally testing sparse array hardening
+    const sparseDetails = [, validDetail]
+    const sparseSnap = {
+      version: 1,
+      code: Code.Internal,
+      message: 'sparse-details',
+      details: sparseDetails,
+    }
+    const upgradedSparse = upgradeJSON(sparseSnap as unknown as GErrorJSON)
+    assert.equal(upgradedSparse.info, undefined)
+    assert.equal(upgradedSparse.details.length, 2)
+    assert.equal(Object.hasOwn(upgradedSparse.details, 0), false)
+    assert.throws(() => GError.fromJSON(upgradedSparse), TypeError)
+
+    // 4. Malformed cause wrapper with extra keys is preserved unchanged for fromJSON() to reject
+    const extraCauseSnap = {
+      version: 1,
+      code: Code.Internal,
+      message: 'extra-cause-key',
+      details: [],
+      cause: {
+        kind: 'error',
+        error: { version: 1, code: Code.InvalidArgument, message: 'inner', details: [] },
+        extra: true,
+      },
+    }
+    const upgradedExtraCause = upgradeJSON(extraCauseSnap as unknown as GErrorJSON)
+    assert.throws(() => GError.fromJSON(upgradedExtraCause), TypeError)
+  })
+
+  it('rejects 33-entry stored JSON rows in upgradeJSON() while lifting valid 32-entry legacy rows', () => {
+    const legacyDetail = packDetail(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'LEGACY_32' }),
+    )
+    const makeOrdinary = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        typeUrl: `type.googleapis.com/acme.v1.D${i}`,
+        value: 'AQ==',
+      }))
+
+    // 32 ordinary + 1 canonical ErrorInfo = 33 stored details -> malformed, must not lift
+    const row33: GErrorJSON = {
+      version: 1,
+      code: Code.InvalidArgument,
+      message: 'stored-33',
+      details: [...makeOrdinary(32), legacyDetail],
+    }
+    let directErr: unknown
+    try {
+      GError.fromJSON(row33)
+    } catch (e) {
+      directErr = e
+    }
+    assert.ok(directErr instanceof RangeError)
+    const upgraded33 = upgradeJSON(row33)
+    assert.equal(upgraded33, row33)
+    assert.throws(
+      () => GError.fromJSON(upgraded33),
+      (err: unknown) => {
+        assert.ok(err instanceof RangeError)
+        assert.equal(err.message, (directErr as RangeError).message)
+        return true
+      },
+    )
+
+    // 31 ordinary + 1 canonical ErrorInfo = 32 stored details -> valid legacy row, must lift
+    const row32: GErrorJSON = {
+      version: 1,
+      code: Code.InvalidArgument,
+      message: 'stored-32',
+      details: [...makeOrdinary(31), legacyDetail],
+    }
+    const upgraded32 = upgradeJSON(row32)
+    assert.deepEqual(upgraded32.info, { domain: 'wechaty.dev', reason: 'LEGACY_32' })
+    assert.equal(upgraded32.details.length, 31)
+    const restored32 = GError.fromJSON(upgraded32)
+    assert.deepEqual(restored32.info, { domain: 'wechaty.dev', reason: 'LEGACY_32' })
+    assert.equal(restored32.details.length, 31)
   })
 })

@@ -331,7 +331,10 @@ describe('GError', () => {
           info: { domain: 'd', reason: 'r' },
           details: [{ typeUrl: 'type.googleapis.com/acme.v1.Other', value: '' }],
         }).toJSON({
-          detailPolicy: () => ({ typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo', value: '' }),
+          detailPolicy: (d) =>
+            d.typeUrl === 'type.googleapis.com/google.rpc.ErrorInfo'
+              ? d
+              : { typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo', value: '' },
         }),
       TypeError,
     )
@@ -363,5 +366,156 @@ describe('GError', () => {
       () => new GError('bad', { info: { domain: 'd', reason: 'r', metadata: tooManyKeys } }),
       RangeError,
     )
+
+    // 12 KiB JSON-escaped limit rejects NUL-heavy info even when raw UTF-8 < 12 KiB
+    const nulMeta: Record<string, string> = {}
+    for (let i = 0; i < 25; i += 1) {
+      nulMeta[`k${i}`] = '\u0000'.repeat(100)
+    }
+    assert.throws(
+      () =>
+        new GError('nul-heavy', {
+          info: { domain: 'd', reason: 'r', metadata: nulMeta },
+        }),
+      RangeError,
+    )
+
+    // Object.prototype pollution cannot satisfy info fields in GError.fromJSON()
+    Object.defineProperty(Object.prototype, 'domain', {
+      value: 'polluted.dev',
+      configurable: true,
+    })
+    Object.defineProperty(Object.prototype, 'reason', {
+      value: 'POLLUTED',
+      configurable: true,
+    })
+    try {
+      assert.throws(
+        () =>
+          GError.fromJSON({
+            version: 1,
+            code: Code.Internal,
+            message: 'polluted',
+            info: {},
+            details: [],
+          }),
+        TypeError,
+      )
+    } finally {
+      Reflect.deleteProperty(Object.prototype, 'domain')
+      Reflect.deleteProperty(Object.prototype, 'reason')
+    }
+
+    // detailPolicy on info in toJSON(): allowlist, deny (per-node & degrade), in-place edit, and replacement
+    const nestedErr = new GError('outer', {
+      code: Code.Internal,
+      info: { domain: 'wechaty.dev', reason: 'OUTER_SECRET' },
+      cause: new GError('inner', { info: { domain: 'wechaty.dev', reason: 'INNER_SECRET' } }),
+      errors: [new GError('member', { info: { domain: 'wechaty.dev', reason: 'MEMBER_SECRET' } })],
+    })
+    const allowJson = nestedErr.toJSON({ detailPolicy: (d) => d })
+    assert.equal(allowJson.info?.reason, 'OUTER_SECRET')
+    assert.equal(
+      allowJson.cause?.kind === 'error' ? allowJson.cause.error.info?.reason : undefined,
+      'INNER_SECRET',
+    )
+    assert.equal(allowJson.errors?.[0]?.info?.reason, 'MEMBER_SECRET')
+
+    let denyCalls = 0
+    const denyJson = nestedErr.toJSON({
+      detailPolicy: () => {
+        denyCalls += 1
+        return undefined
+      },
+    })
+    assert.equal(denyCalls, 3)
+    assert.equal(denyJson.info, undefined)
+    assert.equal(denyJson.cause?.kind === 'error' ? denyJson.cause.error.info : 'wrong', undefined)
+    assert.equal(denyJson.errors?.[0]?.info, undefined)
+
+    // Degrade reuses stored sanitized info without re-running detailPolicy
+    let degradeCalls = 0
+    const bigDenied = new GError('too-big', {
+      code: Code.Internal,
+      info: { domain: 'wechaty.dev', reason: 'DEGRADED_SECRET' },
+      cause: Array.from({ length: 200 }, (_, i) => i),
+    })
+    const degradedDeniedJson = bigDenied.toJSON({
+      detailPolicy: () => {
+        degradeCalls += 1
+        return undefined
+      },
+    })
+    assert.equal(degradeCalls, 1)
+    assert.equal(degradedDeniedJson.info, undefined)
+
+    // In-place edit on detailPolicy input is NOT misclassified as pass-through
+    const inPlaceEdited = err.toJSON({
+      detailPolicy: (d) => {
+        ;(d as { value: string }).value = 'AQ=='
+        return d
+      },
+    })
+    assert.equal(inPlaceEdited.info, undefined)
+    assert.deepEqual(inPlaceEdited.details, [
+      { typeUrl: 'type.googleapis.com/google.rpc.ErrorInfo', value: 'AQ==' },
+    ])
+
+    // Custom-prefix replacement moves out of info into details
+    const customPrefix = err.toJSON({
+      detailPolicy: () => ({ typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' }),
+    })
+    assert.equal(customPrefix.info, undefined)
+    assert.deepEqual(customPrefix.details, [
+      { typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' },
+    ])
+  })
+
+  it('counts details.length after detailPolicy filtering when replacing info at 32-detail limit', () => {
+    const thirtyTwoDetails = Array.from({ length: 32 }, (_, i) => ({
+      typeUrl: `type.googleapis.com/acme.v1.D${i}`,
+      value: 'AQ==',
+    }))
+    const fullWithInfo = new GError('full-with-info', {
+      code: Code.InvalidArgument,
+      info: { domain: 'wechaty.dev', reason: 'RATE_LIMITED' },
+      details: thirtyTwoDetails,
+    })
+
+    const dropOneAndReplace = (d: { typeUrl: string; value: string }) => {
+      if (d.typeUrl === 'type.googleapis.com/acme.v1.D0') {
+        return undefined
+      }
+      if (d.typeUrl === 'type.googleapis.com/google.rpc.ErrorInfo') {
+        return { typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' }
+      }
+      return d
+    }
+
+    for (const overflow of ['throw', 'degrade'] as const) {
+      const json = fullWithInfo.toJSON({ overflow, detailPolicy: dropOneAndReplace })
+      assert.equal(json.info, undefined)
+      assert.equal(json.details.length, 32)
+      assert.deepEqual(json.details[31], {
+        typeUrl: 'example.com/google.rpc.ErrorInfo',
+        value: 'AQ==',
+      })
+    }
+
+    const keepAllAndReplace = (d: { typeUrl: string; value: string }) => {
+      if (d.typeUrl === 'type.googleapis.com/google.rpc.ErrorInfo') {
+        return { typeUrl: 'example.com/google.rpc.ErrorInfo', value: 'AQ==' }
+      }
+      return d
+    }
+
+    assert.throws(
+      () => fullWithInfo.toJSON({ overflow: 'throw', detailPolicy: keepAllAndReplace }),
+      RangeError,
+    )
+    const degraded = fullWithInfo.toJSON({ overflow: 'degrade', detailPolicy: keepAllAndReplace })
+    assert.equal(degraded.details.length, 0)
+    assert.equal(degraded.info, undefined)
+    assert.equal(degraded.message, 'full-with-info')
   })
 })

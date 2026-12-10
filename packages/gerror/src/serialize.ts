@@ -34,11 +34,17 @@ import { getGErrorMetadata, isBrandedGError } from './metadata.ts'
 import { isNativeError } from './normalize.ts'
 import { assertNoErrorInfoConflict, validateErrorInfo } from './validate.ts'
 
+const ERROR_INFO_TYPE_URL = 'type.googleapis.com/google.rpc.ErrorInfo'
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const utf8Encoder = new TextEncoder()
+
 interface SerializeContext {
   readonly policy: ResolvedSerializationPolicy
   readonly activePath: WeakSet<object>
   remainingNodes: number
   budgetError?: RangeError
+  hasRootSanitizedInfo?: boolean
+  rootSanitizedInfo?: ErrorInfo
 }
 
 function throwBudgetError(ctx: SerializeContext, message: string): never {
@@ -52,6 +58,90 @@ function isPlainObject(value: object): boolean {
   return proto === Object.prototype || proto === null
 }
 
+function pushVarint(out: number[], value: number): void {
+  let n = value >>> 0
+  while (n >= 0x80) {
+    out.push((n & 0x7f) | 0x80)
+    n >>>= 7
+  }
+  out.push(n)
+}
+
+function pushLengthDelimited(out: number[], tag: number, bytes: Uint8Array): void {
+  out.push(tag)
+  pushVarint(out, bytes.byteLength)
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    out.push(bytes[i]!)
+  }
+}
+
+function encodeBytesBase64(bytes: Uint8Array): string {
+  if (bytes.length === 0) {
+    return ''
+  }
+  const out: string[] = []
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i]!
+    const hasB1 = i + 1 < bytes.length
+    const hasB2 = i + 2 < bytes.length
+    const b1 = hasB1 ? bytes[i + 1]! : 0
+    const b2 = hasB2 ? bytes[i + 2]! : 0
+    const triple = (b0 << 16) | (b1 << 8) | b2
+    out.push(
+      BASE64_CHARS[(triple >> 18) & 0x3f]!,
+      BASE64_CHARS[(triple >> 12) & 0x3f]!,
+      hasB1 ? BASE64_CHARS[(triple >> 6) & 0x3f]! : '=',
+      hasB2 ? BASE64_CHARS[triple & 0x3f]! : '=',
+    )
+  }
+  return out.join('')
+}
+
+function encodeErrorInfoBase64(info: ErrorInfo): string {
+  const out: number[] = []
+  if (info.reason.length > 0) {
+    pushLengthDelimited(out, 0x0a, utf8Encoder.encode(info.reason))
+  }
+  if (info.domain.length > 0) {
+    pushLengthDelimited(out, 0x12, utf8Encoder.encode(info.domain))
+  }
+  if (info.metadata !== undefined) {
+    const keys = Object.keys(info.metadata).sort()
+    for (const key of keys) {
+      const val = info.metadata[key]!
+      const entry: number[] = []
+      if (key.length > 0) {
+        pushLengthDelimited(entry, 0x0a, utf8Encoder.encode(key))
+      }
+      if (val.length > 0) {
+        pushLengthDelimited(entry, 0x12, utf8Encoder.encode(val))
+      }
+      pushLengthDelimited(out, 0x1a, new Uint8Array(entry))
+    }
+  }
+  return encodeBytesBase64(new Uint8Array(out))
+}
+
+function validateDetailOutput(filtered: unknown, ctx: SerializeContext): ErrorDetail {
+  if (
+    typeof filtered !== 'object' ||
+    filtered === null ||
+    typeof (filtered as ErrorDetail).typeUrl !== 'string' ||
+    typeof (filtered as ErrorDetail).value !== 'string'
+  ) {
+    throw new TypeError('detailPolicy must return an ErrorDetail or undefined')
+  }
+  const { typeUrl, value } = filtered as ErrorDetail
+  if (utf8ByteLength(typeUrl) > DEFAULT_MAX_TYPE_URL_BYTES) {
+    throwBudgetError(ctx, `ErrorDetail.typeUrl exceeds ${DEFAULT_MAX_TYPE_URL_BYTES} UTF-8 bytes`)
+  }
+  const decodedBytes = validateStandardBase64(value)
+  if (decodedBytes > DEFAULT_MAX_DETAIL_BYTES) {
+    throwBudgetError(ctx, `ErrorDetail decoded value exceeds ${DEFAULT_MAX_DETAIL_BYTES} bytes`)
+  }
+  return { typeUrl, value }
+}
+
 function serializeDetail(detail: ErrorDetail, ctx: SerializeContext): ErrorDetail | undefined {
   const detached: ErrorDetail = {
     typeUrl: detail.typeUrl,
@@ -61,25 +151,7 @@ function serializeDetail(detail: ErrorDetail, ctx: SerializeContext): ErrorDetai
   if (filtered === undefined) {
     return undefined
   }
-  if (
-    typeof filtered !== 'object' ||
-    filtered === null ||
-    typeof filtered.typeUrl !== 'string' ||
-    typeof filtered.value !== 'string'
-  ) {
-    throw new TypeError('detailPolicy must return an ErrorDetail or undefined')
-  }
-  if (utf8ByteLength(filtered.typeUrl) > DEFAULT_MAX_TYPE_URL_BYTES) {
-    throwBudgetError(ctx, `ErrorDetail.typeUrl exceeds ${DEFAULT_MAX_TYPE_URL_BYTES} UTF-8 bytes`)
-  }
-  const decodedBytes = validateStandardBase64(filtered.value)
-  if (decodedBytes > DEFAULT_MAX_DETAIL_BYTES) {
-    throwBudgetError(ctx, `ErrorDetail decoded value exceeds ${DEFAULT_MAX_DETAIL_BYTES} bytes`)
-  }
-  return {
-    typeUrl: filtered.typeUrl,
-    value: filtered.value,
-  }
+  return validateDetailOutput(filtered, ctx)
 }
 
 type JsonConvertResult =
@@ -266,7 +338,39 @@ function serializeErrorNode(
 
   ctx.activePath.add(err)
   try {
-    const { code, details: rawDetails, info } = readGErrorFields(err)
+    const { code, details: rawDetails, info: rawInfo } = readGErrorFields(err)
+    let info = rawInfo
+    let replacementDetail: ErrorDetail | undefined
+
+    if (rawInfo !== undefined && ctx.policy.detailPolicy !== undefined) {
+      const packedDetail: ErrorDetail = {
+        typeUrl: ERROR_INFO_TYPE_URL,
+        value: encodeErrorInfoBase64(rawInfo),
+      }
+      const origTypeUrl = packedDetail.typeUrl
+      const origValue = packedDetail.value
+      const filtered = ctx.policy.detailPolicy(packedDetail)
+      info = undefined
+      if (depth === 0) {
+        ctx.hasRootSanitizedInfo = true
+        ctx.rootSanitizedInfo = undefined
+      }
+      if (filtered !== undefined) {
+        const validated = validateDetailOutput(filtered, ctx)
+        if (validated.typeUrl === origTypeUrl && validated.value === origValue) {
+          info = rawInfo
+          if (depth === 0) {
+            ctx.rootSanitizedInfo = rawInfo
+          }
+        } else {
+          replacementDetail = validated
+        }
+      }
+    } else if (depth === 0) {
+      ctx.hasRootSanitizedInfo = true
+      ctx.rootSanitizedInfo = info
+    }
+
     const rawMessage = typeof err.message === 'string' ? err.message : ''
     if (utf8ByteLength(rawMessage) > DEFAULT_MAX_MESSAGE_BYTES) {
       throwBudgetError(ctx, `GError.message exceeds ${DEFAULT_MAX_MESSAGE_BYTES} UTF-8 bytes`)
@@ -282,6 +386,12 @@ function serializeErrorNode(
       if (serialized !== undefined) {
         details.push(serialized)
       }
+    }
+    if (replacementDetail !== undefined) {
+      details.push(replacementDetail)
+    }
+    if (details.length > DEFAULT_MAX_DETAILS) {
+      throwBudgetError(ctx, `GError.details exceeds maximum count (${DEFAULT_MAX_DETAILS})`)
     }
     assertNoErrorInfoConflict(info, details)
 
@@ -345,8 +455,10 @@ function buildDegradedGErrorJSON(
   error: Error,
   maxBytes: number,
   causePolicy: 'redact' | 'include',
+  ctx: SerializeContext,
 ): GErrorJSON {
-  const { code, info } = readGErrorFields(error)
+  const { code, info: rawInfo } = readGErrorFields(error)
+  const info = ctx.hasRootSanitizedInfo ? ctx.rootSanitizedInfo : rawInfo
   const rawMessage = typeof error.message === 'string' ? error.message : ''
   const meta = getGErrorMetadata(error)
 
@@ -402,7 +514,7 @@ export function serializeGError(error: Error, options?: SerializationOptions): G
     return data
   } catch (err) {
     if (policy.overflow === 'degrade' && ctx.budgetError !== undefined && err === ctx.budgetError) {
-      return buildDegradedGErrorJSON(error, policy.maxBytes, policy.cause)
+      return buildDegradedGErrorJSON(error, policy.maxBytes, policy.cause, ctx)
     }
     throw err
   }

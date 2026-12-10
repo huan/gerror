@@ -111,26 +111,26 @@ assert.equal(fromConnect.code, Code.NotFound)
 assert.equal(fromConnect.message, 'packed test')
 assert.deepEqual(fromConnect.cause, { id: 42 })
 assert.deepEqual(fromConnect.info, info)
+assert.equal('errorInfo' in (await import('gerror-protobuf')), false)
 console.log(`pack-testing passed on Node ${process.version}`)
 EOF
 
 # Type-level contract of the shipped declarations: compiled, never run.
 cat > types-check.ts <<'TS'
-import { Code, type ErrorInfo as DeprecatedErrorInfo, GError, type GErrorInfo } from 'gerror'
+import { Code, GError, type GErrorInfo } from 'gerror'
+// @ts-expect-error removed in 2.4.0
+import type { ErrorInfo as Removed } from 'gerror'
 import type { ErrorInfo } from 'gerror-protobuf'
 
 const err = new GError('typed', { code: Code.NotFound, info: { domain: 'd', reason: 'R' } })
 // `GErrorInfo` is the type of `err.info`, and imports next to gerror-protobuf's
 // `ErrorInfo` without an alias.
 const info: GErrorInfo | undefined = err.info
-// The deprecated core alias is the same type, both ways.
-const legacy: DeprecatedErrorInfo | undefined = info
-const roundTrip: GErrorInfo | undefined = legacy
 // gerror-protobuf's `ErrorInfo` is the generated message, a different type:
 // plain identity data is not one.
 // @ts-expect-error GErrorInfo has no protobuf `$typeName`
 const message: ErrorInfo = { domain: 'd', reason: 'R', metadata: {} } as GErrorInfo
-export { message, roundTrip }
+export { info, message, type Removed }
 TS
 cat > tsconfig.json <<'JSON'
 {

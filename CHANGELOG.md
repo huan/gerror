@@ -2,17 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [2.2.0] - 2026-12-10
 
 ### Added
 - **Polyglot JSON Schema, Python conformance & `proto/` packaging (`#49`):** Published structural `GErrorJSON` v1 JSON Schema at `gerror/schema/gerror-json.v1.json` with bidirectional conformance tests against `validate.ts`, added `proto/` to `gerror-protobuf` `"files"` and `buf.build/huan/gerror` to `buf.yaml`, and added Python 3 ⇄ TypeScript conformance fixtures (`tests/fixtures/python/conformance.py`, `tests/interoperability/python-fixtures.test.ts`) plus `docs/python-interop.md`.
-- **First-class `err.info` / `GErrorJSON.info` (`#45`):** Added optional bounded, immutable `info?: ErrorInfo` (`{ domain, reason, metadata? }`) to `GError`, `GErrorOptions`, and `GErrorJSON` (preserved across `overflow: 'degrade'`, rejecting simultaneous `info` + `google.rpc.ErrorInfo` detail with `TypeError`). Persisted `GErrorJSON` with `info` requires `gerror >= 2.2.0` to preserve identity; use `toStatus()` for mixed-version transport. In `gerror-protobuf`, `toStatus()` packs `info`, `fromStatus()` lifts a lone faithful `google.rpc.ErrorInfo` into `err.info` (leaving 2+ or unrepresentable details in `details[]`), `upgradeJSON(json)` recursively upgrades legacy `GErrorJSON`, and `errorInfo()` is deprecated in favor of `err.info`.
+- **First-class `err.info` / `GErrorJSON.info` (`#45`):** Added optional bounded, immutable `info?: ErrorInfo` (`{ domain, reason, metadata? }`) to `GError`, `GErrorOptions`, and `GErrorJSON` (preserved across `overflow: 'degrade'`, rejecting simultaneous `info` + `google.rpc.ErrorInfo` detail with `TypeError`). Persisted `GErrorJSON` with `info` requires `gerror >= 2.2.0` to preserve identity; use `toStatus()` for mixed-version transport. In `gerror-protobuf`, `toStatus()` packs `info`, `fromStatus()` lifts a lone faithful canonical `type.googleapis.com/google.rpc.ErrorInfo` detail into `err.info` (leaving custom-prefix, 2+, or unrepresentable details in `details[]`), `upgradeJSON(json)` recursively upgrades legacy `GErrorJSON`, and `errorInfo()` is deprecated in favor of `err.info`.
 - **Cross-copy `GError.from()` bridge (`#44`, Decision 11):** `GError.from()` now recognizes foreign-copy and cross-realm `GError` instances (including subclasses) via `Error.isError(value)` + callable `toJSON()` validated through `GError.fromJSON()`, preserving `code`, `details`, `errors`, `cause`, and `diagnostics` while keeping `GError.isGError()` strict to `#isGError`.
 - **Constructor `options.errors` (`#48`):** `new GError(message?, { code, errors })` now accepts `errors?: Iterable<unknown>`, normalizing members under the same bounded aggregate rules as `GError.from(new AggregateError(...))` (omitting empty `errors: []`).
 - **Standard `AbortError` & `TimeoutError` mapping (`#47`):** `GError.from()` now maps native `Error.isError` instances named `'AbortError'` to `Code.Cancelled` and `'TimeoutError'` to `Code.DeadlineExceeded` (covering `DOMException`, Node `timers/promises` / `events.once` aborts, and cross-realm errors while keeping the original error as `cause` with no `originalCode`, and preserving cross-realm `Error` causes in `toJSON()`). `Object.create(Error.prototype)` and `Proxy`-wrapped errors take the generic object path, and cross-realm `AggregateError`s remain on the plain-error path.
 
 ### Changed
 - **Cyclic `GErrorJSON` rejection:** `GError.fromJSON()` now throws `TypeError` (`Cyclic reference in GErrorJSON...`) immediately on cyclic object graphs instead of exhausting the node/depth budget with `RangeError`.
+- **Unified `detailPolicy`, own-property decoding & `upgradeJSON()` hardening (`#53`, `#55`, `#56`):**
+  - `toJSON({ detailPolicy })` and `toStatus(..., { detailPolicy })` apply `detailPolicy` to `err.info` once per node before `maxBytes` sizing and `overflow: 'degrade'`: returning `undefined` omits `info`, returning the detail unchanged keeps `info`, and returning any other detail omits `info` and emits that replacement in `details[]`.
+  - `GError.fromJSON()` now ignores inherited (prototype) properties, reading own properties only.
+  - `upgradeJSON(json)` accepts an object only (not a JSON string), lifts only canonical `type.googleapis.com/google.rpc.ErrorInfo`, drops unknown root keys, and leaves malformed nodes (`>32` details, sparse arrays, extra wrapper/detail keys) unchanged so `fromJSON(upgradeJSON(bad))` matches `fromJSON(bad)`.
+  - **Upgrade note:** Upgrade `gerror`, `gerror-protobuf`, and `gerror-connect` together (`^2.2.0` lockstep `peerDependencies`; mixed `2.1`/`2.2` installs fail peer resolution). Upgrade receiving services first, because a `2.1.0` JSON reader silently ignores `info`.
 
 ## [2.1.0] - 2026-12-09
 

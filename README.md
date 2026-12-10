@@ -33,17 +33,20 @@ Upgrading from `1.0.x`? See the [v1 to v2 Migration Guide](docs/migration-v1.md)
 
 ---
 
-## Public API Overview (Minimal 5-Piece Core)
+## Public API Overview
 
-The entire `gerror` core runtime API consists of **5 pieces** (`import { Code, GError } from 'gerror'`):
+The entire `gerror` core runtime API consists of **6 pieces** (`import { Code, GError } from 'gerror'`):
 
 | API | Role | Notes |
 |---|---|---|
 | `Code` | Frozen enum (`1..16`) of Google RPC failure codes | `OK` (`0`) is excluded and rejected |
 | `new GError(message?, options?)` | Native `Error` subclass with `code`, `info`, `details`, `cause` | `message` is optional (same as `new Error()`) |
 | `GError.isGError(value)` | Unforgeable `#isGError` brand check | Rejects spoofed `{ name: 'GError' }` objects |
+| `GError.hasCode(value, code)` | Checks the normalized failure code across copies and realms | Returns a boolean. An unreadable value yields `false` if normalization or code access throws. An invalid or missing code throws `TypeError`. |
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
+
+Use `GError.hasCode(err, Code.Unimplemented)` to check whether a provider reported an unsupported operation. Use `GError.isGError(err)` when you need to narrow a value to this package’s own `GError` type.
 
 **Save vs. Send:** Persist or replay locally with `err.toJSON()` / `GError.fromJSON()` (keeps `cause` by default; pass `{ overflow: 'throw' }` for durable writes), or send across RPC boundaries with `toStatus()` / `fromStatus()` (`gerror-protobuf`) and `toConnectError()` / `fromConnectError()` (`gerror-connect`). Both paths omit `diagnostics` by default, and RPC adapters redact `cause` on send. Only `cause` receives an `omitted` marker (see [Architecture](docs/architecture.md) for degradation details).
 

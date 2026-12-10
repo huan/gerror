@@ -1,6 +1,6 @@
 {
   "name": "gerror-protobuf",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Protobuf and google.rpc.Status adapter for GError v2.",
   "type": "module",
   "exports": {
@@ -30,7 +30,7 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "gerror": "^2.4.0"
+    "gerror": "^2.5.0"
   },
   "sideEffects": false,
   "repository": {

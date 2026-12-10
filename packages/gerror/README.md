@@ -10,7 +10,7 @@ Zero-dependency universal error core for ECMAScript and WinterTC runtimes (Node.
 npm install gerror
 ```
 
-## Public API Overview (Minimal 5-Piece Core)
+## Public API Overview
 
 `import { Code, GError } from 'gerror'` exports:
 
@@ -19,6 +19,7 @@ npm install gerror
 | `Code` | Frozen enum (`1..16`) of Google RPC failure codes | `OK` (`0`) is excluded and rejected |
 | `new GError(message?, options?)` | Native `Error` subclass with `code`, `details`, `cause` | `message` is optional (same as `new Error()`) |
 | `GError.isGError(value)` | Unforgeable `#isGError` brand check | Rejects spoofed `{ name: 'GError' }` objects |
+| `GError.hasCode(value, code)` | Checks the normalized failure code across copies and realms | Returns a boolean. An unreadable value yields `false` if normalization or code access throws. An invalid or missing code throws `TypeError`. |
 | `GError.from(value)` | Normalizes any `unknown` thrown value into `GError` | Defaults to `Code.Unknown`; idempotent on `GError` |
 | `err.toJSON(options?)` / `GError.fromJSON(jsonOrString, options?)` | Plain `GErrorJSON` snapshot & untrusted restoration | `fromJSON()` accepts both `GErrorJSON` objects and JSON strings |
 

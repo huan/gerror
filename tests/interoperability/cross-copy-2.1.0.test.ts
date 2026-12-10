@@ -10,11 +10,27 @@
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 import { Code, GError } from 'gerror'
 import * as legacy from 'gerror-v2.1.0'
 
 describe('Published gerror@2.1.0 <-> workspace GError cross-copy bridge', () => {
+  it('matches an upstream Unimplemented and a native error from another realm', () => {
+    const upstream = new legacy.GError('unsupported', { code: legacy.Code.Unimplemented })
+    const foreign = runInNewContext("Object.assign(new Error('late'), { name: 'TimeoutError' })")
+    for (const [value, expected] of [
+      [upstream, Code.Unimplemented],
+      [foreign, Code.DeadlineExceeded],
+    ] as const) {
+      assert.equal(GError.isGError(value), false)
+      assert.equal(GError.from(value).code, expected)
+      for (const code of Object.values(Code)) {
+        assert.equal(GError.hasCode(value, code), code === expected)
+      }
+    }
+  })
+
   it('bridges a real gerror@2.1.0 aggregate with classified child and diagnostics', () => {
 
     const legacyChild = new legacy.GError('invalid token', {

@@ -28,6 +28,65 @@ describe('GError', () => {
     assert.equal('cause' in err, false)
   })
 
+  it('matches the normalized top-level code across all canonical codes', () => {
+    class ProviderError extends GError {}
+    const inputs = [
+      new ProviderError('unsupported', { code: Code.Unimplemented }),
+      new DOMException('index', 'IndexSizeError'),
+      new DOMException('stopped', 'AbortError'),
+      new DOMException('late', 'TimeoutError'),
+      new Error('failure'),
+      new AggregateError([new GError('', { code: Code.Unimplemented })]),
+      { code: Code.Cancelled },
+      new Proxy(
+        {},
+        {
+          get() {
+            throw new Error('unreadable')
+          },
+        },
+      ),
+      null,
+      undefined,
+      'failure',
+      5,
+    ]
+    for (const value of inputs) {
+      const normalized = GError.from(value).code
+      for (const code of Object.values(Code)) {
+        assert.equal(GError.hasCode(value, code), normalized === code)
+      }
+    }
+    assert.equal(GError.hasCode(new DOMException('index', 'IndexSizeError'), Code.Cancelled), false)
+  })
+
+  it('returns false for unreadable codes and normalization failures, even for Unknown', () => {
+    const unreadable = () => {
+      throw new Error('unreadable')
+    }
+    const local = Object.defineProperty(new GError(), 'code', { get: unreadable })
+    const callable = Object.defineProperty(() => {}, 'name', { get: unreadable })
+    for (const value of [local, callable]) {
+      assert.equal(GError.hasCode(value, Code.Unknown), false)
+    }
+  })
+
+  it('rejects missing and invalid codes before reading the value', () => {
+    let reads = 0
+    const value = Object.defineProperty(new GError(), 'code', {
+      get() {
+        reads++
+        return 1
+      },
+    })
+    // @ts-expect-error The code argument is required.
+    assert.throws(() => GError.hasCode(value), TypeError)
+    for (const code of [0, 17, null, '5', 1.5]) {
+      assert.throws(() => GError.hasCode(value, code as never), TypeError)
+    }
+    assert.equal(reads, 0)
+  })
+
   it('accepts all canonical codes and rejects OK or invalid codes', () => {
     for (const code of Object.values(Code)) {
       const err = new GError('msg', { code })

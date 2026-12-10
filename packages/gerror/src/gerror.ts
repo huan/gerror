@@ -169,6 +169,22 @@ export class GError extends Error {
   }
 
   /**
+   * Tests the normalized failure code across package copies and realms.
+   * Returns false if normalization or reading the code fails.
+   *
+   * @throws {TypeError} When code is missing or invalid.
+   */
+  static hasCode(value: unknown, code: Code): boolean {
+    assertCode(code)
+    try {
+      const error = GError.isGError(value) ? value : GError.from(value)
+      return error.code === code
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * Normalizes any thrown value into a `GError`.
    *
    * Existing `GError` instances are returned unchanged. Non-aggregate native

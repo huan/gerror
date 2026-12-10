@@ -30,7 +30,11 @@ describe('GError', () => {
 
   it('matches the normalized top-level code across all canonical codes', () => {
     class ProviderError extends GError {}
+    const aborted = new DOMException('stopped', 'AbortError')
+    const timeout = new DOMException('late', 'TimeoutError')
     const inputs = [
+      aborted,
+      timeout,
       new ProviderError('unsupported', { code: Code.Unimplemented }),
       new DOMException('index', 'IndexSizeError'),
       new Error('failure'),
@@ -55,11 +59,8 @@ describe('GError', () => {
         assert.equal(GError.hasCode(value, code), normalized === code)
       }
     }
-    assert.equal(GError.hasCode(new DOMException('stopped', 'AbortError'), Code.Cancelled), true)
-    assert.equal(
-      GError.hasCode(new DOMException('late', 'TimeoutError'), Code.DeadlineExceeded),
-      true,
-    )
+    assert.equal(GError.hasCode(aborted, Code.Cancelled), true)
+    assert.equal(GError.hasCode(timeout, Code.DeadlineExceeded), true)
     assert.equal(GError.hasCode(new DOMException('index', 'IndexSizeError'), Code.Cancelled), false)
   })
 

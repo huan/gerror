@@ -67,10 +67,16 @@ jobs:
 
       - name: Buf Lint & Breaking Check
         run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/main" && "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]]; then
+            git fetch --no-tags --depth=1 origin "${{ github.event.before }}"
+            base_sha="${{ github.event.before }}"
+          else
+            git fetch --no-tags --depth=1 origin main
+            base_sha="$(git rev-parse FETCH_HEAD)"
+          fi
           cd packages/gerror-protobuf
           npx --no-install buf lint
-          git fetch --no-tags --depth=1 origin main
-          npx --no-install buf breaking --against "../../.git#ref=FETCH_HEAD,subdir=packages/gerror-protobuf"
+          npx --no-install buf breaking --against "../../.git#ref=${base_sha},subdir=packages/gerror-protobuf"
 
       - name: Node.js Coverage
         run: npm run coverage:node
@@ -242,4 +248,8 @@ jobs:
           fi
           version="$(node -p "require('./packages/gerror-protobuf/package.json').version")"
           cd packages/gerror-protobuf
-          npx --no-install buf push --label main --label "v${version}"
+          if npx --no-install buf export "buf.build/wechaty/gerror:v${version}" --output /tmp/bsr-check >/dev/null 2>&1; then
+            npx --no-install buf push --label main
+          else
+            npx --no-install buf push --label main --label "v${version}"
+          fi

@@ -1412,4 +1412,55 @@ describe('gerror-protobuf', () => {
     const upgradedExtraCause = upgradeJSON(extraCauseSnap as unknown as GErrorJSON)
     assert.throws(() => GError.fromJSON(upgradedExtraCause), TypeError)
   })
+
+  it('rejects 33-entry stored JSON rows in upgradeJSON() while lifting valid 32-entry legacy rows', () => {
+    const legacyDetail = packDetail(
+      ErrorInfoSchema,
+      create(ErrorInfoSchema, { domain: 'wechaty.dev', reason: 'LEGACY_32' }),
+    )
+    const makeOrdinary = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        typeUrl: `type.googleapis.com/acme.v1.D${i}`,
+        value: 'AQ==',
+      }))
+
+    // 32 ordinary + 1 canonical ErrorInfo = 33 stored details -> malformed, must not lift
+    const row33: GErrorJSON = {
+      version: 1,
+      code: Code.InvalidArgument,
+      message: 'stored-33',
+      details: [...makeOrdinary(32), legacyDetail],
+    }
+    let directErr: unknown
+    try {
+      GError.fromJSON(row33)
+    } catch (e) {
+      directErr = e
+    }
+    assert.ok(directErr instanceof RangeError)
+    const upgraded33 = upgradeJSON(row33)
+    assert.equal(upgraded33, row33)
+    assert.throws(
+      () => GError.fromJSON(upgraded33),
+      (err: unknown) => {
+        assert.ok(err instanceof RangeError)
+        assert.equal(err.message, (directErr as RangeError).message)
+        return true
+      },
+    )
+
+    // 31 ordinary + 1 canonical ErrorInfo = 32 stored details -> valid legacy row, must lift
+    const row32: GErrorJSON = {
+      version: 1,
+      code: Code.InvalidArgument,
+      message: 'stored-32',
+      details: [...makeOrdinary(31), legacyDetail],
+    }
+    const upgraded32 = upgradeJSON(row32)
+    assert.deepEqual(upgraded32.info, { domain: 'wechaty.dev', reason: 'LEGACY_32' })
+    assert.equal(upgraded32.details.length, 31)
+    const restored32 = GError.fromJSON(upgraded32)
+    assert.deepEqual(restored32.info, { domain: 'wechaty.dev', reason: 'LEGACY_32' })
+    assert.equal(restored32.details.length, 31)
+  })
 })

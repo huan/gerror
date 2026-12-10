@@ -32,7 +32,12 @@ import {
   type GErrorJSON,
   type JsonValue,
 } from 'gerror'
-import { DEFAULT_MAX_DETAIL_BYTES, HARD_CAP_MAX_DEPTH, HARD_CAP_MAX_NODES } from 'gerror/limits'
+import {
+  DEFAULT_MAX_DETAIL_BYTES,
+  DEFAULT_MAX_DETAILS,
+  HARD_CAP_MAX_DEPTH,
+  HARD_CAP_MAX_NODES,
+} from 'gerror/limits'
 import { type ErrorInfo, ErrorInfoSchema } from './generated/google/rpc/error_details_pb.ts'
 
 export const ERROR_CONTEXT_TYPE_URL = 'type.googleapis.com/gerror.v1.ErrorContext'
@@ -269,6 +274,7 @@ function upgradeNode(
     typeof rawCode !== 'number' ||
     typeof rawMessage !== 'string' ||
     !Array.isArray(rawDetails) ||
+    rawDetails.length > DEFAULT_MAX_DETAILS ||
     (rawErrors !== undefined && !Array.isArray(rawErrors)) ||
     (rawCause !== undefined && !isPlainRecordObject(rawCause))
   ) {

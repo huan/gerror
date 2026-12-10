@@ -7,6 +7,9 @@ if [[ $# -ne 1 ]]; then
 fi
 
 TARBALL_DIR="$(cd "$1" && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The consumer type-checks the shipped .d.ts with the repo's TypeScript range.
+TS_RANGE="$(node -p "require('$ROOT_DIR/package.json').devDependencies.typescript")"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -38,6 +41,9 @@ cat > "$TMP_DIR/consumer/package.json" <<EOF
     "gerror": "file:$GERROR_TGZ",
     "gerror-protobuf": "file:$PROTO_TGZ",
     "gerror-connect": "file:$CONNECT_TGZ"
+  },
+  "devDependencies": {
+    "typescript": "$TS_RANGE"
   }
 }
 EOF
@@ -107,3 +113,37 @@ assert.deepEqual(fromConnect.cause, { id: 42 })
 assert.deepEqual(fromConnect.info, info)
 console.log(`pack-testing passed on Node ${process.version}`)
 EOF
+
+# Type-level contract of the shipped declarations: compiled, never run.
+cat > types-check.ts <<'TS'
+import { Code, type ErrorInfo as DeprecatedErrorInfo, GError, type GErrorInfo } from 'gerror'
+import type { ErrorInfo } from 'gerror-protobuf'
+
+const err = new GError('typed', { code: Code.NotFound, info: { domain: 'd', reason: 'R' } })
+// `GErrorInfo` is the type of `err.info`, and imports next to gerror-protobuf's
+// `ErrorInfo` without an alias.
+const info: GErrorInfo | undefined = err.info
+// The deprecated core alias is the same type, both ways.
+const legacy: DeprecatedErrorInfo | undefined = info
+const roundTrip: GErrorInfo | undefined = legacy
+// gerror-protobuf's `ErrorInfo` is the generated message, a different type:
+// plain identity data is not one.
+// @ts-expect-error GErrorInfo has no protobuf `$typeName`
+const message: ErrorInfo = { domain: 'd', reason: 'R', metadata: {} } as GErrorInfo
+export { message, roundTrip }
+TS
+cat > tsconfig.json <<'JSON'
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": []
+  },
+  "files": ["types-check.ts"]
+}
+JSON
+npx --no-install tsc -p tsconfig.json
+echo "type-checking passed with $(npx --no-install tsc --version)"

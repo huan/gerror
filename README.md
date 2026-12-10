@@ -52,7 +52,7 @@ The entire `gerror` core runtime API consists of **5 pieces** (`import { Code, G
 `GError` is a direct subclass of standard ECMAScript `Error` (`class GError extends Error`). Any library, framework, logger, or test runner that expects a standard `Error` works with `GError` out of the box—you can adopt `GError` gradually without rewriting existing `catch` blocks:
 
 - **Full native compatibility:** `err instanceof Error`, `Error.isError(err)`, `util.types.isNativeError(err)`, `err.message`, `err.stack`, and `err.cause` (including explicit `cause: undefined` / `null`) all behave identically to built-in `Error` subclasses (`TypeError`, `RangeError`).
-- **Seamless subclassing:** Extend `GError` just like `Error` (`class AuthError extends GError { ... }`) to create domain error hierarchies (`fromJSON()`, `fromStatus()`, and `fromConnectError()` always restore a base `GError` instance; put application identity in `ErrorInfo.reason`).
+- **Seamless subclassing:** Extend `GError` just like `Error` (`class AuthError extends GError { ... }`) to create domain error hierarchies (`fromJSON()`, `fromStatus()`, and `fromConnectError()` always restore a base `GError` instance; put application identity in `err.info.reason`).
 - **Structured upgrades without breaking `Error` consumers:** Standard `Error` handlers continue to read `err.message`, `err.stack`, and `err.cause`, while GError-aware code and wire adapters (`JSON.stringify`, `gerror-protobuf`, `gerror-connect`) also read `err.code`, `err.details`, and `toJSON()`.
 
 ---
@@ -161,6 +161,11 @@ const err = new GError('Puppet not ready', {
 err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { puppetId: 'p1', attempt: '1' } } (frozen)
 ```
 
+- `err.info` has type `GErrorInfo` (`import type { GErrorInfo } from 'gerror'`).
+  Its 2.2.0 name `ErrorInfo` is a deprecated alias of the same type: it
+  collides with `gerror-protobuf`'s `ErrorInfo`, which is the generated
+  protobuf message, not identity data.
+
 - `domain` and `reason` are non-empty strings of up to 256 UTF-8 bytes each.
   Optional `metadata` accepts up to 32 string entries (128 bytes per key,
   512 per value). The combined identity fields have a 12 KiB limit.
@@ -175,7 +180,10 @@ err.info // { domain: 'wechaty.dev', reason: 'PUPPET_NOT_READY', metadata: { pup
 
 **Migrating from `ErrorInfo` in `details` (2.1 and earlier).** A lone
 `ErrorInfo` detail without `info` is still accepted. Prefer `info` for new
-code. For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
+code. Receivers changed in 2.2.0: `fromStatus()` and `fromConnectError()`
+move a lone canonical `ErrorInfo` out of `details` into `info`, so code that
+scans `err.details` for it finds nothing; read `err.info` (the deprecated
+`errorInfo()` handles both shapes). For stored `GErrorJSON`, parse the JSON and run `upgradeJSON()` from
 `gerror-protobuf` (which takes a parsed `GErrorJSON` object) before
 `GError.fromJSON()` to move a lone representable legacy detail into `info` on each
 node. A 2.1.0 JSON reader accepts the new snapshot but ignores `info`.

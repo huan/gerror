@@ -11,7 +11,7 @@ import { assertCode, Code } from './code.ts'
 import type {
   ErrorDetail,
   ErrorDiagnostics,
-  ErrorInfo,
+  GErrorInfo,
   GErrorJSON,
   GErrorOptions,
   SerializationOptions,
@@ -81,7 +81,7 @@ export class GError extends Error {
   /**
    * Structured machine-readable error identity (`domain`, `reason`, `metadata`).
    */
-  readonly info?: ErrorInfo
+  readonly info?: GErrorInfo
 
   /**
    * Creates a new `GError` with native `Error` behavior and optional RPC code,

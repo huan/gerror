@@ -1,6 +1,6 @@
 {
   "name": "gerror-connect",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "ConnectRPC adapter for GError v2.",
   "type": "module",
   "exports": {
@@ -32,8 +32,8 @@
   },
   "peerDependencies": {
     "@bufbuild/protobuf": "^2.17.0",
-    "gerror": "^2.2.0",
-    "gerror-protobuf": "^2.2.0"
+    "gerror": "^2.2.1",
+    "gerror-protobuf": "^2.2.1"
   },
   "sideEffects": false,
   "repository": {

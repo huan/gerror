@@ -25,13 +25,7 @@ import {
   type Value,
   ValueSchema,
 } from '@bufbuild/protobuf/wkt'
-import {
-  type ErrorDetail,
-  type ErrorInfo as CoreErrorInfo,
-  GError,
-  type GErrorJSON,
-  type JsonValue,
-} from 'gerror'
+import { type ErrorDetail, type GErrorInfo, GError, type GErrorJSON, type JsonValue } from 'gerror'
 import {
   DEFAULT_MAX_DETAIL_BYTES,
   DEFAULT_MAX_DETAILS,
@@ -196,11 +190,11 @@ export function errorInfo(error: GError | GErrorJSON): ErrorInfo | undefined {
 
 /**
  * Attempts to decode `google.rpc.ErrorInfo` wire bytes into a canonical core
- * `ErrorInfo` object. Returns `undefined` if decoding fails, unknown protobuf
- * fields (`$unknown`) are present, or the value violates core `ErrorInfo`
+ * `GErrorInfo` object. Returns `undefined` if decoding fails, unknown protobuf
+ * fields (`$unknown`) are present, or the value violates core `GErrorInfo`
  * contracts (non-empty `domain`/`reason`, bounded metadata/UTF-8 sizes).
  */
-export function tryLiftErrorInfoBytes(bytes: Uint8Array): CoreErrorInfo | undefined {
+export function tryLiftErrorInfoBytes(bytes: Uint8Array): GErrorInfo | undefined {
   let unpacked: ErrorInfo
   try {
     unpacked = fromBinary(ErrorInfoSchema, bytes)
@@ -211,7 +205,7 @@ export function tryLiftErrorInfoBytes(bytes: Uint8Array): CoreErrorInfo | undefi
     return undefined
   }
   const keys = Object.keys(unpacked.metadata)
-  const candidate: CoreErrorInfo = {
+  const candidate: GErrorInfo = {
     domain: unpacked.domain,
     reason: unpacked.reason,
     ...(keys.length > 0 ? { metadata: { ...unpacked.metadata } } : {}),

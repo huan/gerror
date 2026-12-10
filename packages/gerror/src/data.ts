@@ -31,13 +31,24 @@ export interface ErrorDetail {
 }
 
 /**
- * Structured machine-readable error identity (`google.rpc.ErrorInfo` equivalent).
+ * Structured machine-readable error identity: the fields of
+ * `google.rpc.ErrorInfo` as plain data, the type of `GError#info`.
+ *
+ * Named `GErrorInfo` (like `GErrorJSON` / `GErrorOptions`) so it never collides
+ * with `gerror-protobuf`'s `ErrorInfo`, which is the generated protobuf
+ * message (with `$typeName`) returned by the deprecated `errorInfo()`.
  */
-export interface ErrorInfo {
+export interface GErrorInfo {
   readonly domain: string
   readonly reason: string
   readonly metadata?: Readonly<Record<string, string>>
 }
+
+/**
+ * @deprecated Use `GErrorInfo`. Same type; kept for 2.2.0 imports until 3.0.
+ * The name collides with `gerror-protobuf`'s generated `ErrorInfo` message.
+ */
+export type ErrorInfo = GErrorInfo
 
 /**
  * Optional diagnostic metadata excluded by default for privacy.
@@ -69,7 +80,7 @@ export interface GErrorJSON {
   readonly version: 1
   readonly code: Code
   readonly message: string
-  readonly info?: ErrorInfo
+  readonly info?: GErrorInfo
   readonly details: readonly ErrorDetail[]
   readonly diagnostics?: ErrorDiagnostics
   readonly cause?: ErrorCause
@@ -81,7 +92,7 @@ export interface GErrorJSON {
  */
 export interface GErrorOptions extends ErrorOptions {
   readonly code?: Code
-  readonly info?: ErrorInfo
+  readonly info?: GErrorInfo
   readonly details?: readonly ErrorDetail[]
   readonly errors?: Iterable<unknown>
 }

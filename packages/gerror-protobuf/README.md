@@ -22,6 +22,8 @@ npm install gerror gerror-protobuf @bufbuild/protobuf
 | `errorInfo(errorOrSnapshot)` | *(Deprecated)* Extract `google.rpc.ErrorInfo` | Prefer `err.info` directly; falls back to scanning `details` |
 | `createGErrorRegistry(...extraFiles)` | Create a Protobuf-ES v2 `Registry` | Preloaded with `gerror.v1.ErrorContext` + 10 standard `google.rpc.*` detail schemas |
 
+**Foreign copies:** A `GError` from another installed `gerror` copy is not `GError.isGError()`, so it fails closed like any non-`GError`. `toStatus(GError.from(error))` bridges such copies and keeps their `code` and `info`, but `GError.from()` also turns a plain `Error` into `Code.Unknown` with its message, which then goes on the wire: use it only where sending those messages is acceptable.
+
 Re-exported schemas & types: `StatusSchema`, `ErrorContextSchema`, `OmittedCauseSchema`, `OmittedCause_Reason`, and standard `google.rpc.*` error details (`ErrorInfoSchema`, `RetryInfoSchema`, `DebugInfoSchema`, `BadRequestSchema`, `PreconditionFailureSchema`, `QuotaFailureSchema`, `ResourceInfoSchema`, `RequestInfoSchema`, `HelpSchema`, `LocalizedMessageSchema`).
 
 ## Quick Start
